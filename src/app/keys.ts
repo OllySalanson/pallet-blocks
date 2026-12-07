@@ -47,11 +47,14 @@ export function menuKeyFor(code: string): MenuKey | null {
  * The menu key a press stands for on the GAME OVER results. Only keys that
  * do nothing in play can choose or leave there: Space, Z and X are the drop
  * and turn keys a player is most likely to still be hammering when the game
- * ends, and one stray press would skip the results.
+ * ends, and one stray press would skip the results. Played by touch
+ * (`touch`), Space is the pad's OK, the one button that chooses anything, so
+ * there it chooses too; the curtain and the guard after it keep a hammered
+ * drop off the results.
  */
-export function resultsKeyFor(code: string): MenuKey | null {
+export function resultsKeyFor(code: string, touch = false): MenuKey | null {
   const key = menuKeyFor(code);
-  if ((key === 'confirm' || key === 'back') && gameActionFor(code)) {
+  if ((key === 'confirm' || key === 'back') && gameActionFor(code) && !(touch && code === 'Space')) {
     return null;
   }
   return key;

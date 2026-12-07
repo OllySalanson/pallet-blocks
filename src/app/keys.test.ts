@@ -149,16 +149,21 @@ describe('keys held into the name box', () => {
 
 describe('keys on the results screen', () => {
   it('leaves the results only on keys that do nothing in play', () => {
-    expect(['Enter', 'NumpadEnter'].map(resultsKeyFor)).toEqual(['confirm', 'confirm']);
-    expect(['Escape', 'Backspace'].map(resultsKeyFor)).toEqual(['back', 'back']);
+    expect(['Enter', 'NumpadEnter'].map((code) => resultsKeyFor(code))).toEqual(['confirm', 'confirm']);
+    expect(['Escape', 'Backspace'].map((code) => resultsKeyFor(code))).toEqual(['back', 'back']);
   });
 
   it('ignores the drop and turn keys a player is still hammering when the game ends', () => {
-    expect(['Space', 'KeyZ', 'KeyX'].map(resultsKeyFor)).toEqual([null, null, null]);
+    expect(['Space', 'KeyZ', 'KeyX'].map((code) => resultsKeyFor(code))).toEqual([null, null, null]);
+  });
+
+  it("lets the touch pad's OK choose, as it is the one button that chooses anything", () => {
+    expect(resultsKeyFor('Space', true)).toBe('confirm');
+    expect(['KeyZ', 'KeyX'].map((code) => resultsKeyFor(code, true))).toEqual([null, null]);
   });
 
   it('still lets the arrows choose between PLAY AGAIN and TITLE', () => {
-    expect(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].map(resultsKeyFor)).toEqual([
+    expect(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].map((code) => resultsKeyFor(code))).toEqual([
       'left',
       'right',
       'up',

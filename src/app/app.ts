@@ -16,6 +16,7 @@ import { LETTERBOX } from '../render/palette';
 import { bannerForLevel, bannerForLock, describeLock, type Banner } from './callouts';
 import { borrowElement } from './borrow';
 import { advance, frameDelta } from './clock';
+import { spell } from './spell';
 import {
   LocalScores,
   NAME_MAX_LENGTH,
@@ -105,6 +106,13 @@ export interface PalletBlocksOptions {
    * For practice, races and tests; leave unset for a fresh shuffle each game.
    */
   readonly seed?: number;
+  /**
+   * Played by the host's touch pad, which presses the arrows from its d-pad,
+   * Space from OK, Esc from BACK and C from HOLD. The help bar then names those
+   * buttons, OK chooses on the GAME OVER results, and a new high score's name
+   * is spelt with the d-pad. Default false; `setTouch` changes it.
+   */
+  readonly touch?: boolean;
 }
 
 const MUTED_KEY = 'pallet-blocks:muted';
@@ -150,6 +158,7 @@ export class PalletBlocksApp {
   private highlight = -1;
   private reported = false;
   private lastName = '';
+  private touch: boolean;
 
   private callout: Callout | null = null;
   private banner: ShownBanner | null = null;
@@ -172,6 +181,7 @@ export class PalletBlocksApp {
     this.localScores = new LocalScores(options.storageKey ?? STORAGE_KEY);
     this.table = this.localScores.load();
     this.lastName = readString(LAST_NAME_KEY) ?? '';
+    this.touch = options.touch ?? false;
 
     this.giveBack = borrowElement(root, {
       className: 'pallet-blocks',
@@ -268,6 +278,11 @@ export class PalletBlocksApp {
     this.root.focus({ preventScroll: true });
   }
 
+  /** Switches between the host's touch pad and a keyboard: see `PalletBlocksOptions.touch`. */
+  setTouch(on: boolean): void {
+    this.touch = on;
+  }
+
   destroy(): void {
     this.destroyed = true;
     cancelAnimationFrame(this.frame);
@@ -346,6 +361,7 @@ export class PalletBlocksApp {
       effectsMs: this.effectsMs,
       muted: this.sfx.muted,
       focused: this.root.contains(document.activeElement),
+      touch: this.touch,
       playerName: this.options.playerName ? cleanName(this.options.playerName) : null,
       titleItems: this.titleItems().map((item) => this.titleLabel(item)),
       best: this.table[0]?.score ?? 0,
@@ -717,7 +733,8 @@ export class PalletBlocksApp {
   }
 
   private nameKey(event: KeyboardEvent, name: string): boolean {
-    if (event.key === 'Enter') {
+    // By touch, OK saves: there is no Enter, and no keyboard to type a space with.
+    if (event.key === 'Enter' || (this.touch && event.code === 'Space')) {
       const final = cleanName(name);
       this.lastName = final;
       writeString(LAST_NAME_KEY, final);
@@ -731,6 +748,12 @@ export class PalletBlocksApp {
     }
     if (event.key === 'Backspace') {
       this.screen = { kind: 'nameEntry', name: name.slice(0, -1) };
+      this.sfx.play('type');
+      return true;
+    }
+    const dpad = this.touch ? menuKeyFor(event.code) : null;
+    if (dpad === 'up' || dpad === 'down' || dpad === 'left' || dpad === 'right') {
+      this.screen = { kind: 'nameEntry', name: spell(name, dpad) };
       this.sfx.play('type');
       return true;
     }
@@ -833,7 +856,7 @@ export class PalletBlocksApp {
         this.pausedKey(key, screen);
         break;
       case 'results': {
-        const resultsKey = resultsKeyFor(code);
+        const resultsKey = resultsKeyFor(code, this.touch);
         if (resultsKey) {
           this.resultsKey(resultsKey, screen.cursor, screen.rank);
         }
