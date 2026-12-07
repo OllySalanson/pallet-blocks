@@ -14,11 +14,14 @@ import {
   piecesShown,
   RESULT_ROWS,
   rowOffset,
+  spellLine,
   tableRows,
   titleRowColumns,
   TITLE_ROWS,
   topRowShown,
+  TOUCH_FOCUS_HINT,
 } from './scene';
+import type { Screen } from '../app/screens';
 
 describe('formatting', () => {
   it('groups score digits in threes', () => {
@@ -137,6 +140,19 @@ describe('name entry', () => {
     const { textX, caretX } = nameLine(centre, 20);
     expect(caretX - (textX + 20)).toBe(2);
   });
+
+  it('spelt with the d-pad, points at the last letter of the name, centred in the box', () => {
+    const { textX, letterX, letterWidth } = spellLine(centre, 21, 5);
+    expect(textX).toBe(centre - 11);
+    expect(letterX).toBe(textX + 16);
+    expect(letterWidth).toBe(5);
+  });
+
+  it('spelt with the d-pad, points at the middle of an empty box, where the first letter comes', () => {
+    const { letterX, letterWidth } = spellLine(centre, 0, 0);
+    expect(Math.abs(letterX + letterWidth / 2 - centre)).toBeLessThanOrEqual(0.5);
+    expect(letterWidth).toBeGreaterThan(0);
+  });
 });
 
 describe('rows on screen', () => {
@@ -201,6 +217,51 @@ describe('help bar', () => {
     expect(helpFor({ kind: 'paused', cursor: 0, readyElapsedMs: null }, 0, false)).toBe(FOCUS_HINT);
     expect(helpFor({ kind: 'results', cursor: 0, rank: -1 }, 0, false)).toBe(FOCUS_HINT);
     expect(helpFor({ kind: 'nameEntry', name: '' }, 0, false)).toBe(FOCUS_HINT);
+  });
+});
+
+describe('help bar by touch', () => {
+  const screens: Screen[] = [
+    { kind: 'title', cursor: 0 },
+    { kind: 'ready', elapsedMs: 0 },
+    { kind: 'playing' },
+    { kind: 'paused', cursor: 0, readyElapsedMs: null },
+    { kind: 'nameEntry', name: '' },
+    { kind: 'results', cursor: 0, rank: -1 },
+  ];
+  // Every word of the bar is a pad button or what it does, never a key the player does not have.
+  const keyboardWords = /\b(ENTER|ESC|SPACE|ARROWS|SHIFT|CLICK|TYPE)\b|(^|\s)[A-Z](?=\s|$)/;
+
+  it('names only the pad on every screen and every turn of the title', () => {
+    // The keyboard's own bars are what it is looking for.
+    expect(helpFor({ kind: 'playing' }, 0, true)).toMatch(keyboardWords);
+    expect(helpFor({ kind: 'paused', cursor: 0, readyElapsedMs: null }, 0, true)).toMatch(keyboardWords);
+    for (const screen of screens) {
+      for (let nowMs = 0; nowMs < 20_000; nowMs += 1300) {
+        const help = helpFor(screen, nowMs, true, true);
+        expect(help, `${screen.kind} at ${nowMs}`).not.toMatch(keyboardWords);
+      }
+    }
+  });
+
+  it('says how a name is spelt, saved and skipped', () => {
+    const help = helpFor({ kind: 'nameEntry', name: '' }, 0, true, true);
+    expect(help).toContain('D-PAD SPELL');
+    expect(help).toContain('OK SAVE');
+    expect(help).toContain('BACK SKIP');
+  });
+
+  it('says on the results that OK chooses and BACK goes to the title', () => {
+    const help = helpFor({ kind: 'results', cursor: 0, rank: -1 }, 0, true, true);
+    expect(help).toContain('OK SELECT');
+    expect(help).toContain('BACK TITLE');
+  });
+
+  it('asks for a tap once focus has gone', () => {
+    expect(TOUCH_FOCUS_HINT).toBe('TAP HERE TO PLAY');
+    for (const screen of screens) {
+      expect(helpFor(screen, 0, false, true)).toBe(TOUCH_FOCUS_HINT);
+    }
   });
 });
 

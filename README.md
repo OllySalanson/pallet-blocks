@@ -139,6 +139,7 @@ hosts that want to size a frame to fit, for example 768x624 for 3x.
 | `storageKey`      | `string`                                            | localStorage key for this browser's high-score table. Default `pallet-blocks:high-scores:v1`.                                                                                                                                                                |
 | `autoFocus`       | `boolean`                                           | Take keyboard focus on mount. Default `true`.                                                                                                                                                                                                                |
 | `seed`            | `number`                                            | Deal every game from this seed, so the same pieces come in the same order. For practice, races and tests.                                                                                                                                                    |
+| `touch`           | `boolean`                                           | Played by the host's touch pad, which presses the arrows from a d-pad, Space from OK, Esc from BACK and C from HOLD. See [Played by touch](#played-by-touch). Default `false`.                                                                               |
 
 `GameOverResult` is:
 
@@ -157,7 +158,7 @@ interface GameOverResult {
 An error thrown or rejected by `onGameOver` or `loadLeaderboard` is logged and
 does not stop the game.
 
-The handle has `pause()`, `resume()`, `restart()`, `focus()` and `destroy()`.
+The handle has `pause()`, `resume()`, `restart()`, `focus()`, `setTouch(on)` and `destroy()`.
 `destroy()` stops the loop, closes the audio, removes the canvas and every
 listener, and leaves the element as it found it.
 
@@ -167,6 +168,23 @@ The game listens for keys on its own element (it sets `tabindex="0"` and focuses
 itself on mount and on click), and stops every key event that happens inside it
 from reaching the page, so a host's own controls do not fire while someone is
 playing. When the element loses focus the game pauses.
+
+### Played by touch
+
+A phone has no keyboard, so a host that plays the game on a phone draws a pad
+of its own (Escape from Pallet Town's has a d-pad, OK, BACK and a HOLD button)
+and presses the game's keys from it. With `touch` on:
+
+- the help bar names those buttons (`UP TURN   OK DROP   BACK PAUSE`) rather
+  than keys the player does not have, and asks for a tap when the game has lost
+  focus;
+- OK (Space) chooses on the GAME OVER results, as Enter does from a keyboard;
+- a new high score's name is spelt with the d-pad, as an arcade cabinet takes
+  initials: UP and DOWN turn the letter under the arrows, RIGHT starts the
+  next one, LEFT takes one back, OK saves and BACK skips.
+
+`setTouch(on)` changes it after mounting, for a host whose player picks up a
+keyboard or puts it down mid-game.
 
 ### Demo
 

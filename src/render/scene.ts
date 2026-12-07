@@ -157,6 +157,8 @@ export interface SceneState {
   readonly muted: boolean;
   /** Whether the game has keyboard focus. Without it, keys go to the host page. */
   readonly focused: boolean;
+  /** Played by a host's touch pad: the help bar names its buttons, and a name is spelt with the d-pad. */
+  readonly touch: boolean;
   readonly playerName: string | null;
   readonly titleItems: readonly string[];
   readonly best: number;
@@ -202,7 +204,7 @@ export class SceneRenderer {
     }
 
     this.titleBar(state);
-    this.helpBar(helpFor(state.screen, state.nowMs, state.focused));
+    this.helpBar(helpFor(state.screen, state.nowMs, state.focused, state.touch));
   }
 
   // --- Chrome ----------------------------------------------------------------
@@ -608,7 +610,10 @@ export class SceneRenderer {
   }
 
   private nameEntry(state: SceneState, name: string): void {
-    const box = { x: 40, y: 54, width: SCREEN_WIDTH - 80, height: 84 };
+    // Spelt by touch, the box is two rows taller and the field three lower, for
+    // an arrow over the letter and one under it with three clear rows round each.
+    const touch = state.touch;
+    const box = { x: 40, y: touch ? 53 : 54, width: SCREEN_WIDTH - 80, height: touch ? 86 : 84 };
     this.shade();
     this.window(box);
     const centre = box.x + box.width / 2;
@@ -617,14 +622,43 @@ export class SceneRenderer {
     this.divider(box, box.y + 35);
     this.text('ENTER YOUR NAME', centre, box.y + 40, { color: INK_SOFT, align: 'center' });
 
-    const field = { x: centre - NAME_FIELD_WIDTH / 2, y: box.y + 54, width: NAME_FIELD_WIDTH, height: 18 };
+    const field = {
+      x: centre - NAME_FIELD_WIDTH / 2,
+      y: box.y + (touch ? 57 : 54),
+      width: NAME_FIELD_WIDTH,
+      height: 18,
+    };
     this.window(field, CREAM_LIT);
+    const blinkOn = Math.floor(state.nowMs / 400) % 2 === 0;
+    if (touch) {
+      // Spelt with the d-pad: the letter UP and DOWN turn has an arrow over it and under it, blinking as a caret does.
+      const { textX, letterX, letterWidth } = spellLine(
+        centre,
+        this.font.measure(name),
+        this.font.measure(name.slice(-1)),
+      );
+      this.text(name, textX, field.y + 5, { color: INK });
+      if (blinkOn) {
+        const middle = letterX + Math.floor(letterWidth / 2);
+        // Clear of the field's frame above, and of its two-row shadow below.
+        this.spellArrow(middle, field.y - 6, -1);
+        this.spellArrow(middle, field.y + field.height + 6, 1);
+      }
+      return;
+    }
     const { textX, caretX } = nameLine(centre, this.font.measure(name));
     this.text(name, textX, field.y + 5, { color: INK });
-    if (Math.floor(state.nowMs / 400) % 2 === 0) {
+    if (blinkOn) {
       this.ctx.fillStyle = INK;
       this.ctx.fillRect(caretX, field.y + 4, 1, this.font.capHeight + 1);
     }
+  }
+
+  /** A solid arrow five pixels by three, its point at (`x`, `tipY`), facing up (`-1`) or down (`1`). */
+  private spellArrow(x: number, tipY: number, facing: -1 | 1): void {
+    const ctx = this.ctx;
+    ctx.fillStyle = INK;
+    [1, 3, 5].forEach((width, step) => ctx.fillRect(x - (width - 1) / 2, tipY - facing * step, width, 1));
   }
 
   private results(state: SceneState, cursor: number): void {
@@ -814,8 +848,19 @@ const TITLE_HINTS = [
   'Z X UP TURN   SPACE HARD DROP',
   'C SHIFT HOLD   P ESC PAUSE',
 ] as const;
+/**
+ * The same, played by a host's touch pad, in the names of its buttons: the
+ * d-pad is the arrows, OK is Space, BACK is Esc. The pad's HOLD button says
+ * what it does on its face, so the bar spends no room on it.
+ */
+const TOUCH_TITLE_HINTS = [
+  'OK SELECT   D-PAD CHOOSE',
+  'LEFT RIGHT MOVE   DOWN SOFT DROP',
+  'UP TURN   OK HARD DROP   BACK PAUSE',
+] as const;
 const TITLE_HINT_MS = 2600;
 export const FOCUS_HINT = 'CLICK HERE TO PLAY';
+export const TOUCH_FOCUS_HINT = 'TAP HERE TO PLAY';
 
 /** The least room between a name and its score in a table row. */
 const NAME_SCORE_GAP = 4;
@@ -833,6 +878,27 @@ export function nameLine(centre: number, textWidth: number): { textX: number; ca
   const gap = textWidth > 0 ? CARET_GAP : 0;
   const textX = Math.floor(centre - (textWidth + gap + 1) / 2);
   return { textX, caretX: textX + textWidth + gap };
+}
+
+/** Where a letter that is not there yet stands: as wide as an A, so the arrows over it do not jump when it comes. */
+const EMPTY_LETTER_WIDTH = 5;
+
+/**
+ * Where a name being spelt with the d-pad goes, and the letter UP and DOWN
+ * turn: its last, or the place for its first when it has none. The name is
+ * centred on its own, as a name with no caret is.
+ */
+export function spellLine(
+  centre: number,
+  textWidth: number,
+  lastLetterWidth: number,
+): { textX: number; letterX: number; letterWidth: number } {
+  if (textWidth === 0) {
+    const letterX = Math.floor(centre - EMPTY_LETTER_WIDTH / 2);
+    return { textX: letterX, letterX, letterWidth: EMPTY_LETTER_WIDTH };
+  }
+  const textX = Math.floor(centre - textWidth / 2);
+  return { textX, letterX: textX + textWidth - lastLetterWidth, letterWidth: lastLetterWidth };
 }
 
 /** A name cut short, with a dot to say so, when it would run into its score. */
@@ -912,26 +978,32 @@ export function formatTime(ms: number): string {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 }
 
-/** What the help bar says. Without focus no key reaches the game, so it says how to get it back. */
-export function helpFor(screen: Screen, nowMs: number, focused: boolean): string {
+/**
+ * What the help bar says. Without focus no key reaches the game, so it says how
+ * to get it back. Played by touch (`touch`), it names the pad's buttons, never
+ * a key the player does not have.
+ */
+export function helpFor(screen: Screen, nowMs: number, focused: boolean, touch = false): string {
   if (!focused) {
-    return FOCUS_HINT;
+    return touch ? TOUCH_FOCUS_HINT : FOCUS_HINT;
   }
   switch (screen.kind) {
-    case 'title':
-      return TITLE_HINTS[Math.floor(nowMs / TITLE_HINT_MS) % TITLE_HINTS.length]!;
+    case 'title': {
+      const hints = touch ? TOUCH_TITLE_HINTS : TITLE_HINTS;
+      return hints[Math.floor(nowMs / TITLE_HINT_MS) % hints.length]!;
+    }
     case 'ready':
     case 'playing':
-      return 'Z X TURN  C HOLD  SPACE DROP  P PAUSE';
+      return touch ? 'UP TURN   OK DROP   BACK PAUSE' : 'Z X TURN  C HOLD  SPACE DROP  P PAUSE';
     case 'paused':
-      return 'ENTER SELECT   ESC RESUME';
+      return touch ? 'OK SELECT   BACK RESUME' : 'ENTER SELECT   ESC RESUME';
     case 'toppingOut':
       return '';
     case 'nameEntry':
       // Esc throws the score away, so the bar must say so.
-      return 'TYPE YOUR NAME   ENTER SAVE   ESC SKIP';
+      return touch ? 'D-PAD SPELL   OK SAVE   BACK SKIP' : 'TYPE YOUR NAME   ENTER SAVE   ESC SKIP';
     case 'results':
       // Esc leaves for the title from either choice, so the bar says so.
-      return 'ARROWS CHOOSE   ENTER SELECT   ESC TITLE';
+      return touch ? 'D-PAD CHOOSE   OK SELECT   BACK TITLE' : 'ARROWS CHOOSE   ENTER SELECT   ESC TITLE';
   }
 }
