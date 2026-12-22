@@ -1,3 +1,5 @@
+import { MUSIC_TYPES, type MusicType } from '../audio/tunes';
+
 /** Where the game is: which screen is up, and that screen's own state. */
 export type Screen =
   | { readonly kind: 'title'; readonly cursor: number }
@@ -20,7 +22,7 @@ export const GO_MS = 500;
 export const CURTAIN_ROW_MS = 40;
 export const CURTAIN_HOLD_MS = 600;
 
-export type TitleItem = 'play' | 'level' | 'sound' | 'exit';
+export type TitleItem = 'play' | 'level' | 'music' | 'sound' | 'exit';
 export const PAUSE_ITEMS = ['RESUME', 'RESTART', 'QUIT'] as const;
 export const RESULT_ITEMS = ['PLAY AGAIN', 'TITLE'] as const;
 
@@ -68,4 +70,20 @@ export function initialStartLevel(option: number | undefined, saved: string | nu
   const savedLevel = saved === null || saved.trim() === '' ? NaN : Number(saved);
   const level = option ?? (Number.isFinite(savedLevel) ? savedLevel : 1);
   return stepLevel(Math.floor(level), 0);
+}
+
+/** The tune a game opens with: the one this browser last picked, else the first. */
+export function initialMusicType(saved: string | null): MusicType {
+  return MUSIC_TYPES.find((type) => type === saved) ?? MUSIC_TYPES[0];
+}
+
+/** Steps the choice of tune, stopping at both ends of the list as the level does. */
+export function stepMusicType(type: MusicType, by: number): MusicType {
+  const last = MUSIC_TYPES.length - 1;
+  return MUSIC_TYPES[Math.min(last, Math.max(0, MUSIC_TYPES.indexOf(type) + by))]!;
+}
+
+/** The next tune in the list, and the first again after OFF: what confirming on MUSIC does. */
+export function nextMusicType(type: MusicType): MusicType {
+  return MUSIC_TYPES[(MUSIC_TYPES.indexOf(type) + 1) % MUSIC_TYPES.length]!;
 }

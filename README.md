@@ -11,7 +11,8 @@ and just as playable on its own in a browser.
 It is dressed as one of the console's own screens: cream windows with a
 one-pixel frame over a banded slate-blue backdrop, lettered in the same Orange
 Kid typeface, cut to one-bit pixels and scaled up by whole pixels so it stays
-crisp. Every sound is synthesised in the browser; there is no music.
+crisp. Every sound and every tune is synthesised in the browser: there are no
+audio files.
 
 ## How to play
 
@@ -39,6 +40,27 @@ stack reaches the top.
   speed changes the moment the level does, and keeps time even when the machine
   is busy and drawing few frames. You can start on any level from 1 to 15, and
   the game remembers the one you picked for next time.
+
+### Music
+
+A tune plays the whole time, and MUSIC on the title chooses it. Moving onto one
+plays it. The choice is kept in this browser.
+
+| MUSIC  | The piece                                  | Who played it before                                                           |
+| ------ | ------------------------------------------ | ------------------------------------------------------------------------------ |
+| A-TYPE | Tchaikovsky, Dance of the Sugar Plum Fairy | The first tune of the 1989 living-room game                                    |
+| B-TYPE | Tchaikovsky, Trepak                        | The American home computer version of 1988, and the 1989 handheld when you win |
+| C-TYPE | Bach, Menuet from the French Suite No. 3   | The third tune of the 1989 handheld                                            |
+| OFF    |                                            |                                                                                |
+
+When the stack reaches the sixth row from the top, the tune starts again from
+its beginning, faster: twice as fast for A-TYPE, half as fast again for the
+others. When the stack is lower again, so is the speed. That is the 1989
+living-room game's rule, checked each time a piece sets. The tune stops for a
+pause and when you lose.
+
+The composers' notes are nobody's property; the settings, in
+`src/audio/tunes.ts`, are this game's own.
 
 ### Scoring
 
@@ -135,7 +157,8 @@ hosts that want to size a frame to fit, for example 768x624 for 3x.
 | `loadLeaderboard` | `() => Promise<{ name: string; score: number }[]>`  | Optional. A shared leaderboard to show on the title and results screens in place of this browser's own high scores. Called on mount, after each `onGameOver` settles (so a score you have just posted shows up, highlighted), and on returning to the title. |
 | `onExit`          | `() => void`                                        | Optional. Adds EXIT to the title menu (Esc on the title screen does the same) so the player can leave the console.                                                                                                                                           |
 | `startLevel`      | `number`                                            | The level the menu starts on, 1 to 15. Default: the level this browser last picked, else 1.                                                                                                                                                                  |
-| `muted`           | `boolean`                                           | Start with sound off. The player can still toggle it with M.                                                                                                                                                                                                 |
+| `muted`           | `boolean`                                           | Start with sound off, the music with it. The player can still toggle it with M.                                                                                                                                                                              |
+| `musicVolume`     | `number`                                            | How loud the tunes are, from 0 (no music) to 1, for a host with a music setting of its own. Sound effects are not changed by it. Default 1.                                                                                                                  |
 | `storageKey`      | `string`                                            | localStorage key for this browser's high-score table. Default `pallet-blocks:high-scores:v1`.                                                                                                                                                                |
 | `autoFocus`       | `boolean`                                           | Take keyboard focus on mount. Default `true`.                                                                                                                                                                                                                |
 | `seed`            | `number`                                            | Deal every game from this seed, so the same pieces come in the same order. For practice, races and tests.                                                                                                                                                    |
@@ -216,7 +239,11 @@ The code is in three layers:
 - `src/render/` - the palette, the one-bit pixel font, and the scene renderer
   that draws a frame at 256x208.
 - `src/app/` - screens, the keyboard, scores, scaling and the loop that ties
-  them together; `src/audio/` is the sound; `src/embed.ts` is the public API.
+  them together; `src/audio/` is the sound effects and the music, which share
+  one `Speaker`; `src/embed.ts` is the public API.
+
+`tools/film/film.mjs` plays a seeded game with real key presses and films it at
+real speed, with its sound: the comment at its top says how.
 
 Pushing to `main` deploys the page and the module to GitHub Pages.
 

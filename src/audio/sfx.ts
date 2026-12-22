@@ -1,11 +1,10 @@
+import type { Speaker } from './speaker';
+
 /**
  * Sound effects, synthesised in the browser with Web Audio: square and
  * triangle voices and a little noise, the palette of a handheld's sound chip.
- * There are no audio files and no music.
- *
- * Browsers only let a page make sound after the player has done something, so
- * the audio context is created on the first key press (`unlock`). Until then,
- * and whenever Web Audio is missing, every call is a silent no-op.
+ * There are no audio files. While the speaker is locked, muted or missing,
+ * every call is a silent no-op.
  */
 
 export type SoundName =
@@ -30,8 +29,6 @@ export type SoundName =
   | 'ready'
   | 'go'
   | 'type';
-
-const MASTER_VOLUME = 0.16;
 
 interface Note {
   /** Seconds after the sound starts. */
@@ -101,77 +98,27 @@ const SOUNDS: Readonly<Record<SoundName, { readonly notes: readonly Note[]; read
 };
 
 export class Sfx {
-  private isMuted: boolean;
-  private context: AudioContext | null = null;
-  private master: GainNode | null = null;
-  private noiseBuffer: AudioBuffer | null = null;
+  private readonly speaker: Speaker;
 
-  constructor(muted = false) {
-    this.isMuted = muted;
-  }
-
-  get muted(): boolean {
-    return this.isMuted;
-  }
-
-  /** Muting also cuts what is still sounding or due, such as the end of a jingle. */
-  set muted(muted: boolean) {
-    if (muted && !this.isMuted && this.context && this.master) {
-      this.master.disconnect();
-      this.master = this.createMaster(this.context);
-    }
-    this.isMuted = muted;
-  }
-
-  /** Creates (or resumes) the audio context. Call from a user gesture. */
-  unlock(): void {
-    try {
-      if (!this.context) {
-        const Context =
-          window.AudioContext ?? (window as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-        if (!Context) {
-          return;
-        }
-        this.context = new Context();
-        this.master = this.createMaster(this.context);
-      }
-      if (this.context.state === 'suspended') {
-        void this.context.resume();
-      }
-    } catch {
-      this.context = null;
-    }
+  constructor(speaker: Speaker) {
+    this.speaker = speaker;
   }
 
   /** Plays a sound now, or `delaySeconds` from now. */
   play(name: SoundName, delaySeconds = 0): void {
-    const ctx = this.context;
-    const master = this.master;
-    if (this.muted || !ctx || !master || ctx.state !== 'running') {
+    const ctx = this.speaker.running;
+    const out = this.speaker.output;
+    if (!ctx || !out) {
       return;
     }
     const sound = SOUNDS[name];
     const start = ctx.currentTime + 0.005 + delaySeconds;
     for (const note of sound.notes) {
-      this.tone(ctx, master, start, note);
+      this.tone(ctx, out, start, note);
     }
     if (sound.noise) {
-      this.noise(ctx, master, start, sound.noise);
+      this.noise(ctx, out, start, sound.noise);
     }
-  }
-
-  close(): void {
-    void this.context?.close();
-    this.context = null;
-    this.master = null;
-  }
-
-  /** Every sound goes through the master volume, so dropping it silences them all. */
-  private createMaster(ctx: AudioContext): GainNode {
-    const master = ctx.createGain();
-    master.gain.value = MASTER_VOLUME;
-    master.connect(ctx.destination);
-    return master;
   }
 
   private tone(ctx: AudioContext, out: AudioNode, start: number, note: Note): void {
@@ -196,16 +143,8 @@ export class Sfx {
   }
 
   private noise(ctx: AudioContext, out: AudioNode, start: number, dur: number): void {
-    if (!this.noiseBuffer) {
-      const length = Math.floor(ctx.sampleRate * 0.25);
-      this.noiseBuffer = ctx.createBuffer(1, length, ctx.sampleRate);
-      const data = this.noiseBuffer.getChannelData(0);
-      for (let i = 0; i < length; i += 1) {
-        data[i] = Math.random() * 2 - 1;
-      }
-    }
     const source = ctx.createBufferSource();
-    source.buffer = this.noiseBuffer;
+    source.buffer = this.speaker.noise(ctx);
     const gain = ctx.createGain();
     gain.gain.setValueAtTime(0.35, start);
     gain.gain.exponentialRampToValueAtTime(0.001, start + dur);

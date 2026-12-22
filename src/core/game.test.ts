@@ -565,3 +565,34 @@ describe('a whole game', () => {
     expect(game.score).toBe(total);
   });
 });
+
+describe('a stack in danger', () => {
+  const row = 'Z.........';
+  const high = (rows: number) => bottom(...Array.from({ length: rows }, () => row));
+
+  it('is one that has reached the sixth row from the top', () => {
+    expect(newGame({ board: high(14) }).inDanger).toBe(false);
+    expect(newGame({ board: high(15) }).inDanger).toBe(true);
+  });
+
+  it('does not count the falling piece', () => {
+    expect(newGame({ sequence: ['I'] }).inDanger).toBe(false);
+  });
+
+  it('is over once rows have gone and the stack is lower', () => {
+    const game = newGame({
+      sequence: ['I', 'O'],
+      board: bottom(
+        ...Array.from({ length: 11 }, () => row),
+        ...Array.from({ length: 4 }, () => 'ZZZZZZZZZ.'),
+      ),
+    });
+    expect(game.inDanger).toBe(true);
+    game.press('rotateCW');
+    game.press('right');
+    run(game, 500);
+    game.press('hardDrop');
+    expect(game.lines).toBe(4);
+    expect(game.inDanger).toBe(false);
+  });
+});

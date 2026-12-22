@@ -87,6 +87,12 @@ export class Board {
     this.rows.splice(0, this.rows.length, ...fresh, ...kept);
   }
 
+  /** How many rows the stack is high, from the floor to its topmost block. */
+  stackHeight(): number {
+    const top = this.rows.findIndex((row) => row.some((cell) => cell !== null));
+    return top < 0 ? 0 : BOARD_HEIGHT - top;
+  }
+
   isEmpty(): boolean {
     return this.rows.every((row) => row.every((cell) => cell === null));
   }

@@ -84,6 +84,9 @@ const CALLOUT_BOX = { x: LEFT_X, y: 129, width: COLUMN_WIDTH, height: 58 };
 const NEXT_BOX = { x: RIGHT_X, y: 21, width: COLUMN_WIDTH, height: 124 };
 const BEST_BOX = { x: RIGHT_X, y: 149, width: COLUMN_WIDTH, height: 38 };
 
+/** A menu's settings stand in a column this far in from their labels. */
+const MENU_VALUE_X = 36;
+
 /** How long a callout stays up. */
 export const CALLOUT_MS = 1800;
 /** Callouts and banners blink this long as they arrive, then hold steady. */
@@ -147,6 +150,12 @@ export interface LockFlash {
   readonly atMs: number;
 }
 
+/** A line of a menu, and its setting if it has one. */
+export interface MenuItem {
+  readonly label: string;
+  readonly value?: string;
+}
+
 /** Everything the renderer needs to draw one frame. */
 export interface SceneState {
   readonly screen: Screen;
@@ -160,7 +169,7 @@ export interface SceneState {
   /** Played by a host's touch pad: the help bar names its buttons, and a name is spelt with the d-pad. */
   readonly touch: boolean;
   readonly playerName: string | null;
-  readonly titleItems: readonly string[];
+  readonly titleItems: readonly MenuItem[];
   readonly best: number;
   readonly table: readonly ScoreEntry[];
   readonly tableTitle: string;
@@ -606,7 +615,13 @@ export class SceneRenderer {
     this.window(box);
     this.text('PAUSED', box.x + box.width / 2, box.y + 6, { color: RED, align: 'center' });
     this.divider(box, box.y + 19);
-    this.menu(PAUSE_ITEMS, cursor, box.x + 12, box.y + 24, 12);
+    this.menu(
+      PAUSE_ITEMS.map((label) => ({ label })),
+      cursor,
+      box.x + 12,
+      box.y + 24,
+      12,
+    );
   }
 
   private nameEntry(state: SceneState, name: string): void {
@@ -777,9 +792,12 @@ export class SceneRenderer {
     });
   }
 
-  private menu(items: readonly string[], cursor: number, x: number, y: number, step: number): void {
+  private menu(items: readonly MenuItem[], cursor: number, x: number, y: number, step: number): void {
     items.forEach((item, i) => {
-      this.text(item, x, y + i * step, { color: INK });
+      this.text(item.label, x, y + i * step, { color: INK });
+      if (item.value) {
+        this.text(item.value, x + MENU_VALUE_X, y + i * step, { color: INK });
+      }
       if (i === cursor) {
         this.cursor(x - 7, y + i * step + 1);
       }
