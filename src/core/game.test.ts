@@ -278,6 +278,31 @@ describe('clearing lines', () => {
     expect(game.piece?.kind).toBe('O');
   });
 
+  it.each([
+    [1, 340],
+    [2, 410],
+    [3, 475],
+    [4, 500],
+  ])('stops for longer the more rows go: %i for %i ms', (rows, ms) => {
+    const game = new Game({
+      random: seededRandom(1),
+      sequence: ['I', 'O'],
+      board: bottom(...Array.from({ length: rows }, () => '#########.')),
+    });
+    game.press('rotateCW');
+    for (let i = 0; i < 5; i += 1) {
+      game.press('right');
+      game.release('right');
+    }
+    game.press('hardDrop');
+    expect(game.clearingRows).toHaveLength(rows);
+    game.update(ms - 1);
+    expect(game.phase).toBe('clearing');
+    game.update(2);
+    expect(game.phase).toBe('falling');
+    expect(game.lines).toBe(rows);
+  });
+
   it('keeps a hold pressed during the clear for the next piece', () => {
     const game = newGame({ sequence: ['I', 'T', 'O'], board: bottom('###....###'), clearDelayMs: 300 });
     game.press('hardDrop');

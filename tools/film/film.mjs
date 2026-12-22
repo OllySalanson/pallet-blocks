@@ -148,8 +148,8 @@ for (const turn of turns) {
     await press(code);
     await sleep(number('gap', 60) - 25);
   }
-  // Rows going take a third of a second, and moves made in it would be lost.
-  await sleep(turn.clears ? 340 : 0);
+  // Moves made while rows go would be lost.
+  await sleep(turn.stopMs && turn.stopMs + 20);
 }
 await sleep(number('after', 1500));
 
