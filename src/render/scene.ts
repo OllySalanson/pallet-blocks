@@ -87,6 +87,9 @@ const BEST_BOX = { x: RIGHT_X, y: 149, width: COLUMN_WIDTH, height: 38 };
 /** A menu's settings stand in a column this far in from their labels. */
 const MENU_VALUE_X = 36;
 
+/** Full rows are wiped from the middle out in this long, however many go; the rest of the stop is held. */
+const WIPE_MS = 320;
+
 /** How long a callout stays up. */
 export const CALLOUT_MS = 1800;
 /** Callouts and banners blink this long as they arrive, then hold steady. */
@@ -385,7 +388,7 @@ export class SceneRenderer {
 
     const curtainRows = this.curtainRows(screen);
     const clearing = game.phase === 'clearing' ? new Set(game.clearingRows) : null;
-    const clearProgress = clearing ? 1 - Math.max(0, game.clearTimerMs) / Math.max(1, game.clearDelayMs) : 0;
+    const clearProgress = clearing ? Math.min(1, (game.clearDelayMs - game.clearTimerMs) / WIPE_MS) : 0;
 
     for (let y = topRowShown(screen); y < BUFFER_ROWS + VISIBLE_ROWS; y += 1) {
       const greyed = BUFFER_ROWS + VISIBLE_ROWS - y <= curtainRows;

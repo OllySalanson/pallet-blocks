@@ -23,6 +23,8 @@ stack reaches the top.
 - **Seven pieces, dealt in bags.** Every run of seven pieces holds one of each,
   in a shuffled order, so you are never starved of the piece you need for long.
   The next five are shown on the right.
+- **Rows going stop the game for a moment**, longer the more rows go: 340 ms for
+  one, 410 for two, 475 for three and 500 for four.
 - **Turning with wall kicks.** A piece that cannot turn where it is tries a few
   nearby spots (off a wall, the floor or the stack) before giving up, so you can
   turn pieces into tight gaps.

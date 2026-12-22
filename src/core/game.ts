@@ -66,7 +66,7 @@ export interface GameOptions {
   readonly lockDelayMs?: number;
   /** How many moves or turns on the stack may restart the lock delay. */
   readonly maxLockResets?: number;
-  /** How long cleared lines flash before the stack falls. */
+  /** How long cleared lines hold the game up before the stack falls, however many go. For tests. */
   readonly clearDelayMs?: number;
   /** Delayed auto-shift: how long a direction is held before it repeats. */
   readonly dasMs?: number;
@@ -78,7 +78,8 @@ export interface GameOptions {
 
 export const DEFAULT_LOCK_DELAY_MS = 500;
 export const DEFAULT_MAX_LOCK_RESETS = 15;
-export const DEFAULT_CLEAR_DELAY_MS = 320;
+/** The stop when rows go, for one, two, three and four rows: the more go, the longer it is. */
+export const CLEAR_DELAYS_MS: readonly number[] = [340, 410, 475, 500];
 export const DEFAULT_DAS_MS = 167;
 export const DEFAULT_ARR_MS = 33;
 export const DEFAULT_SOFT_DROP_FACTOR = 20;
@@ -150,7 +151,9 @@ export class Game {
   private readonly sequence: PieceKind[];
   private readonly lockDelayMs: number;
   private readonly maxLockResets: number;
-  readonly clearDelayMs: number;
+  /** How long the present clear lasts in all. */
+  clearDelayMs = 0;
+  private readonly fixedClearDelayMs: number | null;
   private readonly dasMs: number;
   private readonly arrMs: number;
   private readonly softDropFactor: number;
@@ -180,7 +183,7 @@ export class Game {
     this.sequence = [...(options.sequence ?? [])];
     this.lockDelayMs = options.lockDelayMs ?? DEFAULT_LOCK_DELAY_MS;
     this.maxLockResets = options.maxLockResets ?? DEFAULT_MAX_LOCK_RESETS;
-    this.clearDelayMs = options.clearDelayMs ?? DEFAULT_CLEAR_DELAY_MS;
+    this.fixedClearDelayMs = options.clearDelayMs ?? null;
     this.dasMs = options.dasMs ?? DEFAULT_DAS_MS;
     this.arrMs = options.arrMs ?? DEFAULT_ARR_MS;
     this.softDropFactor = options.softDropFactor ?? DEFAULT_SOFT_DROP_FACTOR;
@@ -580,6 +583,7 @@ export class Game {
       }
       this.phase = 'clearing';
       this.clearingRows = rows;
+      this.clearDelayMs = this.fixedClearDelayMs ?? CLEAR_DELAYS_MS[lines - 1]!;
       this.clearTimerMs = this.clearDelayMs;
       if (this.clearDelayMs <= 0) {
         this.finishClear();

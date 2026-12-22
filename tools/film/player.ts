@@ -1,12 +1,13 @@
 import { BOARD_HEIGHT, BOARD_WIDTH } from '../../src/core/board';
-import { Game, pieceCells, type ActivePiece } from '../../src/core/game';
+import { CLEAR_DELAYS_MS, Game, pieceCells, type ActivePiece } from '../../src/core/game';
 import type { Rotation } from '../../src/core/pieces';
 import { seededRandom } from '../../src/core/random';
 
 /** One piece: its keys in order, ending in the drop, and what the drop leaves. */
 export interface Turn {
   readonly keys: readonly string[];
-  readonly clears: boolean;
+  /** How long the rows it fills hold the game up, or 0. */
+  readonly stopMs: number;
   /** How many rows high the stack then is. */
   readonly height: number;
 }
@@ -53,7 +54,11 @@ export function plan(seed: number, pieces: number, high: number): Turn[] {
     }
     const lines = game.lines;
     press('Space', 'hardDrop');
-    turns.push({ keys, clears: game.lines > lines, height: game.board.stackHeight() });
+    turns.push({
+      keys,
+      stopMs: CLEAR_DELAYS_MS[game.lines - lines - 1] ?? 0,
+      height: game.board.stackHeight(),
+    });
   }
   return turns;
 }
