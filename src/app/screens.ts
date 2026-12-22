@@ -12,7 +12,12 @@ export type Screen =
       readonly readyElapsedMs: number | null;
     }
   | { readonly kind: 'toppingOut'; readonly elapsedMs: number }
-  | { readonly kind: 'nameEntry'; readonly name: string }
+  | {
+      readonly kind: 'nameEntry';
+      readonly name: string;
+      /** The game was ended by RESTART, so a new one starts once this is done with. */
+      readonly again?: boolean;
+    }
   | { readonly kind: 'results'; readonly cursor: number; readonly rank: number };
 
 /** How long READY and then GO! are up before a game starts. */
@@ -40,6 +45,14 @@ export function pauseOver(screen: Screen): Screen {
  */
 export function resumeFrom(paused: Extract<Screen, { kind: 'paused' }>): Screen {
   return { kind: 'ready', elapsedMs: paused.readyElapsedMs ?? 0 };
+}
+
+/**
+ * Whether QUIT and RESTART end the game as losing does, with its score kept
+ * and reported. One left before anything was scored has nothing to keep.
+ */
+export function hasScoreToKeep(score: number): boolean {
+  return score > 0;
 }
 
 /**

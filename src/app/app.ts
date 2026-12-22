@@ -53,6 +53,7 @@ import {
   RESULT_ITEMS,
   moveCursor,
   pauseOver,
+  hasScoreToKeep,
   initialMusicType,
   initialStartLevel,
   nextMusicType,
@@ -551,22 +552,35 @@ export class PalletBlocksApp {
     this.sfx.play('ready');
   }
 
-  private finishGame(): void {
+  /** QUIT, or with `again` RESTART: the score is kept as it is on losing, if there is one. */
+  private leaveGame(again: boolean): void {
+    if (this.game && hasScoreToKeep(this.game.score)) {
+      this.music.stop();
+      this.finishGame(again);
+    } else if (again) {
+      this.startGame();
+    } else {
+      this.toTitle();
+    }
+  }
+
+  /** The game has ended. With `again` a new one starts as soon as its score is dealt with. */
+  private finishGame(again = false): void {
     const game = this.game;
     if (!game) {
       return;
     }
     const given = this.options.playerName ? cleanName(this.options.playerName) : null;
     if (!given && qualifies(this.localScores.load(), game.score)) {
-      this.screen = { kind: 'nameEntry', name: this.lastName };
+      this.screen = { kind: 'nameEntry', name: this.lastName, again };
       this.inputGuardUntil = this.nowMs + AFTER_GAME_INPUT_GUARD_MS;
       return;
     }
-    this.record(given);
+    this.record(given, again);
   }
 
-  /** Saves the score under a name (if any), reports the game, and shows the results. */
-  private record(name: string | null): void {
+  /** Saves the score under a name (if any), reports the game, and shows the results or starts again. */
+  private record(name: string | null, again = false): void {
     const game = this.game;
     if (!game) {
       return;
@@ -588,7 +602,7 @@ export class PalletBlocksApp {
       this.table = this.localScores.load();
       this.highlight = rank;
     }
-    if (this.screen.kind !== 'nameEntry') {
+    if (this.screen.kind !== 'nameEntry' && !again) {
       this.inputGuardUntil = this.nowMs + AFTER_GAME_INPUT_GUARD_MS;
     }
     this.screen = { kind: 'results', cursor: 0, rank };
@@ -599,6 +613,9 @@ export class PalletBlocksApp {
       name,
       durationMs: Math.round(game.elapsedMs),
     });
+    if (again) {
+      this.startGame();
+    }
   }
 
   private report(result: GameOverResult): void {
@@ -749,9 +766,9 @@ export class PalletBlocksApp {
       if (item === 'RESUME') {
         this.toPlaying(paused);
       } else if (item === 'RESTART') {
-        this.startGame();
+        this.leaveGame(true);
       } else {
-        this.toTitle();
+        this.leaveGame(false);
       }
     } else if (key === 'back') {
       this.resume();
@@ -775,34 +792,35 @@ export class PalletBlocksApp {
     }
   }
 
-  private nameKey(event: KeyboardEvent, name: string): boolean {
+  private nameKey(event: KeyboardEvent, entry: Extract<Screen, { kind: 'nameEntry' }>): boolean {
+    const { name, again } = entry;
     // By touch, OK saves: there is no Enter, and no keyboard to type a space with.
     if (event.key === 'Enter' || (this.touch && event.code === 'Space')) {
       const final = cleanName(name);
       this.lastName = final;
       writeString(LAST_NAME_KEY, final);
       this.sfx.play('menuSelect');
-      this.record(final);
+      this.record(final, again);
       return true;
     }
     if (event.key === 'Escape') {
-      this.record(null);
+      this.record(null, again);
       return true;
     }
     if (event.key === 'Backspace') {
-      this.screen = { kind: 'nameEntry', name: name.slice(0, -1) };
+      this.screen = { ...entry, name: name.slice(0, -1) };
       this.sfx.play('type');
       return true;
     }
     const dpad = this.touch ? menuKeyFor(event.code) : null;
     if (dpad === 'up' || dpad === 'down' || dpad === 'left' || dpad === 'right') {
-      this.screen = { kind: 'nameEntry', name: spell(name, dpad) };
+      this.screen = { ...entry, name: spell(name, dpad) };
       this.sfx.play('type');
       return true;
     }
     if (isNameCharacter(event.key) && !event.ctrlKey && !event.metaKey && !event.altKey) {
       if (name.length < NAME_MAX_LENGTH && !(event.key === ' ' && name.length === 0)) {
-        this.screen = { kind: 'nameEntry', name: name + event.key.toUpperCase() };
+        this.screen = { ...entry, name: name + event.key.toUpperCase() };
         this.sfx.play('type');
       }
       return true;
@@ -879,7 +897,7 @@ export class PalletBlocksApp {
       if (!this.fresh.counts(code, event.repeat)) {
         return true;
       }
-      return this.nameKey(event, screen.name);
+      return this.nameKey(event, screen);
     }
     if (isMuteKey(code)) {
       if (!event.repeat) {
