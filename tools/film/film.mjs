@@ -12,7 +12,8 @@
  *   width=768 height=624       the size of the page; dpr=2 for a phone's screen
  *   plan=http://...            the server to plan on, when filming an older copy
  *   gap=60 think=140           milliseconds between presses, and before each piece
- *   after=1500                 how long to go on filming once the last piece is down
+ *   then=Escape,ArrowUp,Enter  keys to press once the last piece is down, `beat=700` apart
+ *   after=1500                 how long to go on filming at the end
  */
 import { writeFileSync } from 'node:fs';
 
@@ -23,7 +24,10 @@ const seed = number('seed', 7);
 
 const KEYS = {
   Enter: ['Enter', 13],
+  Escape: ['Escape', 27],
   Space: [' ', 32],
+  ArrowUp: ['ArrowUp', 38],
+  ArrowDown: ['ArrowDown', 40],
   ArrowLeft: ['ArrowLeft', 37],
   ArrowRight: ['ArrowRight', 39],
   KeyC: ['c', 67],
@@ -118,6 +122,8 @@ await page.send('Emulation.setDeviceMetricsOverride', {
 });
 await page.send('Page.addScriptToEvaluateOnNewDocument', {
   source: `${TAP}
+    // Every film is a first visit: no scores or name left from the one before.
+    localStorage.clear();
     localStorage.setItem('pallet-blocks:music', ${JSON.stringify(options.music ?? 'A-TYPE')});
     localStorage.setItem('pallet-blocks:start-level', ${JSON.stringify(options.level ?? '1')});`,
 });
@@ -134,7 +140,8 @@ await page.run(`(async () => {
 })()`);
 
 const press = async (code) => {
-  const [key, windowsVirtualKeyCode] = KEYS[code];
+  const letter = code.slice(3);
+  const [key, windowsVirtualKeyCode] = KEYS[code] ?? [letter.toLowerCase(), letter.charCodeAt(0)];
   await page.send('Input.dispatchKeyEvent', { type: 'keyDown', code, key, windowsVirtualKeyCode });
   await sleep(25);
   await page.send('Input.dispatchKeyEvent', { type: 'keyUp', code, key, windowsVirtualKeyCode });
@@ -150,6 +157,10 @@ for (const turn of turns) {
   }
   // Moves made while rows go would be lost.
   await sleep(turn.stopMs && turn.stopMs + 20);
+}
+for (const code of options.then?.split(',') ?? []) {
+  await sleep(number('beat', 700));
+  await press(code);
 }
 await sleep(number('after', 1500));
 

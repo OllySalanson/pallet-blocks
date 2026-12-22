@@ -1,0 +1,95 @@
+# Plays the game in a browser on one of GitHub's machines and hands back the
+# films and pictures. Started by hand (the README says how), and by a change to
+# the film tool or to this file, which films a few pieces to show it still works.
+name: Film
+
+run-name: Film ${{ inputs.name || github.head_ref }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      name:
+        description: What this is a film of
+        type: string
+      before:
+        description: The older commit or branch to serve beside this one
+        type: string
+        default: main
+      script:
+        description: >-
+          Bash lines to run. `film <name> <url> [key=value ...]` films a game; $AFTER is this commit's page,
+          $BEFORE the older one's, $CHROME_URL the browser and $OUT the folder that is handed back.
+        required: true
+        type: string
+  pull_request:
+    paths: ['.github/workflows/film.yml', 'tools/film/**']
+
+permissions:
+  contents: read
+
+jobs:
+  film:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: command -v ffmpeg || (sudo apt-get update -q && sudo apt-get install -y -q ffmpeg)
+
+      - name: Film it
+        env:
+          BEFORE_REF: ${{ inputs.before || 'main' }}
+          SCRIPT: ${{ inputs.script || 'film check "$AFTER" seed=183 pieces=6' }}
+        run: |
+          export OUT="$RUNNER_TEMP/film" CHROME_URL=http://127.0.0.1:9222
+          export AFTER=http://localhost:5391/ BEFORE=http://localhost:5392/
+          mkdir -p "$OUT"
+
+          git fetch -q --depth=1 origin "$BEFORE_REF"
+          git worktree add -q --detach "$RUNNER_TEMP/before" FETCH_HEAD
+          npm ci --silent --prefix "$RUNNER_TEMP/before"
+          npx vite --port 5391 --strictPort > "$RUNNER_TEMP/after.log" 2>&1 &
+          (cd "$RUNNER_TEMP/before" && npx vite --port 5392 --strictPort) > "$RUNNER_TEMP/before.log" 2>&1 &
+
+          # Ubuntu keeps a browser from making its own sandbox.
+          sudo sysctl -qw kernel.apparmor_restrict_unprivileged_userns=0
+          google-chrome --headless=new --remote-debugging-port=9222 --user-data-dir="$RUNNER_TEMP/chrome" \
+            --no-first-run --disable-extensions > "$RUNNER_TEMP/chrome.log" 2>&1 &
+          for url in "$AFTER" "$BEFORE" "$CHROME_URL/json/version"; do
+            curl -fsS --retry 30 --retry-delay 1 --retry-all-errors -o /dev/null "$url"
+          done
+
+          film() {
+            local name=$1 url=$2
+            shift 2
+            node tools/film/film.mjs "$url" "$OUT/$name.webm" plan="$AFTER" "$@"
+          }
+          eval "$SCRIPT"
+
+      - name: Make them small
+        if: ${{ !cancelled() }}
+        run: |
+          shopt -s nullglob
+          cd "$RUNNER_TEMP/film"
+          for film in *.webm; do
+            name=${film%.webm}
+            ffmpeg -v error -y -i "$film" -r 60 -c:v libx264 -crf 24 -preset veryfast -pix_fmt yuv420p \
+              -c:a aac -b:a 80k -movflags +faststart "$name.mp4"
+            ffmpeg -v error -y -i "$name.mp4" -vf 'fps=1/2,scale=384:-1:flags=neighbor,tile=4x3' -frames:v 1 "$name.png"
+            rm "$film"
+          done
+
+      # A film that failed half way still shows how far it got.
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: films
+          path: ${{ runner.temp }}/film
+          retention-days: 5
+          compression-level: 0

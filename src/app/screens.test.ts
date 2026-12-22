@@ -7,6 +7,7 @@ import {
   initialStartLevel,
   nextMusicType,
   pauseOver,
+  hasScoreToKeep,
   resumeFrom,
   stepEffectsClock,
   stepMusicType,
@@ -114,5 +115,13 @@ describe('the choice of tune', () => {
   it('goes round the whole list on a button that only confirms', () => {
     expect(nextMusicType('C-TYPE')).toBe('OFF');
     expect(nextMusicType('OFF')).toBe('A-TYPE');
+  });
+});
+
+describe('QUIT and RESTART', () => {
+  it('keep any score there is, and have nothing to keep before the first point', () => {
+    expect(hasScoreToKeep(19_964)).toBe(true);
+    expect(hasScoreToKeep(1)).toBe(true);
+    expect(hasScoreToKeep(0)).toBe(false);
   });
 });

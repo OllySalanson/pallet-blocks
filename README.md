@@ -108,6 +108,9 @@ Holding left or right repeats after a short delay. The game pauses itself if it
 loses keyboard focus or the tab is hidden. The pause hides the board, so play
 comes back through READY and GO! before the piece moves again.
 
+QUIT and RESTART keep the score. They end the game as losing does, with a name
+for the board if it earned one, and RESTART then starts the next.
+
 High scores are kept in this browser (top 10). When a score makes the table you
 are asked for a name: Enter saves it, Esc skips and the score is not kept.
 
@@ -155,7 +158,7 @@ hosts that want to size a frame to fit, for example 768x624 for 3x.
 | Option            | Type                                                | What it does                                                                                                                                                                                                                                                 |
 | ----------------- | --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `playerName`      | `string`                                            | Who is playing. Shown in the title bar; scores are recorded under this name and nobody is asked to type one. Cleaned to capitals, digits and `.!?'-`, at most 10 characters.                                                                                 |
-| `onGameOver`      | `(result: GameOverResult) => void \| Promise<void>` | Called once at the end of every game, after any name entry.                                                                                                                                                                                                  |
+| `onGameOver`      | `(result: GameOverResult) => void \| Promise<void>` | Called once at the end of every game, after any name entry. A game left by QUIT or RESTART has ended too, unless nothing was scored.                                                                                                                         |
 | `loadLeaderboard` | `() => Promise<{ name: string; score: number }[]>`  | Optional. A shared leaderboard to show on the title and results screens in place of this browser's own high scores. Called on mount, after each `onGameOver` settles (so a score you have just posted shows up, highlighted), and on returning to the title. |
 | `onExit`          | `() => void`                                        | Optional. Adds EXIT to the title menu (Esc on the title screen does the same) so the player can leave the console.                                                                                                                                           |
 | `startLevel`      | `number`                                            | The level the menu starts on, 1 to 15. Default: the level this browser last picked, else 1.                                                                                                                                                                  |
@@ -245,7 +248,17 @@ The code is in three layers:
   one `Speaker`; `src/embed.ts` is the public API.
 
 `tools/film/film.mjs` plays a seeded game with real key presses and films it at
-real speed, with its sound: the comment at its top says how.
+real speed, with its sound: the comment at its top says how. GitHub's machines
+make the films, so nobody's own computer has to: `.github/workflows/film.yml`
+serves a branch beside an older commit, runs the lines it is given, and hands the
+films back.
+
+```sh
+gh workflow run film.yml --ref my-branch -f before=main -f script='
+film before "$BEFORE" seed=183 pieces=20
+film after "$AFTER" seed=183 pieces=20'
+gh run download <run id>
+```
 
 Pushing to `main` deploys the page and the module to GitHub Pages.
 
