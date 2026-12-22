@@ -27,6 +27,7 @@ const KEYS = {
   Escape: ['Escape', 27],
   Space: [' ', 32],
   ArrowUp: ['ArrowUp', 38],
+  ArrowDown: ['ArrowDown', 40],
   ArrowLeft: ['ArrowLeft', 37],
   ArrowRight: ['ArrowRight', 39],
   KeyC: ['c', 67],
