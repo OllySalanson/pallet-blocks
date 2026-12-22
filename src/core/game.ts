@@ -1,5 +1,5 @@
 import { Bag } from './bag';
-import { BOARD_HEIGHT, BOARD_WIDTH, BUFFER_ROWS, Board } from './board';
+import { BOARD_HEIGHT, BOARD_WIDTH, BUFFER_ROWS, VISIBLE_ROWS, Board } from './board';
 import { BOX_SIZE, kicksFor, rotateBy, shapeOf, type PieceKind, type Rotation } from './pieces';
 import type { Random } from './random';
 import {
@@ -83,6 +83,8 @@ export const DEFAULT_DAS_MS = 167;
 export const DEFAULT_ARR_MS = 33;
 export const DEFAULT_SOFT_DROP_FACTOR = 20;
 export const PREVIEW_COUNT = 5;
+/** A stack this many rows high is in danger: it has reached the sixth row from the top. */
+export const DANGER_ROWS = VISIBLE_ROWS - 5;
 
 /** The kick that makes a mini spin count as a full one: the long vertical one. */
 const LAST_KICK_INDEX = 4;
@@ -193,6 +195,11 @@ export class Game {
 
   get isOver(): boolean {
     return this.phase === 'over';
+  }
+
+  /** Whether the stack is high enough for the music to hurry. The falling piece does not count. */
+  get inDanger(): boolean {
+    return this.board.stackHeight() >= DANGER_ROWS;
   }
 
   /**

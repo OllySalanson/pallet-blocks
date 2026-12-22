@@ -1,4 +1,7 @@
+import { Music } from '../audio/music';
 import { Sfx, type SoundName } from '../audio/sfx';
+import { Speaker } from '../audio/speaker';
+import { TUNES, type MusicType } from '../audio/tunes';
 import { VISIBLE_ROWS } from '../core/board';
 import { Game, type GameEvent, type LockResult } from '../core/game';
 import { seededRandom } from '../core/random';
@@ -10,6 +13,7 @@ import {
   type Callout,
   type DropTrail,
   type LockFlash,
+  type MenuItem,
   type ShownBanner,
 } from '../render/scene';
 import { LETTERBOX } from '../render/palette';
@@ -49,10 +53,13 @@ import {
   RESULT_ITEMS,
   moveCursor,
   pauseOver,
+  initialMusicType,
   initialStartLevel,
+  nextMusicType,
   resumeFrom,
   stepEffectsClock,
   stepLevel,
+  stepMusicType,
   type Screen,
   type TitleItem,
 } from './screens';
@@ -97,6 +104,11 @@ export interface PalletBlocksOptions {
   readonly startLevel?: number;
   /** Start with sound off. The player can still toggle it with M. */
   readonly muted?: boolean;
+  /**
+   * How loud the tunes are, from 0 (none at all) to 1, for a host with a music
+   * setting of its own. Default 1. Sound effects are not changed by it.
+   */
+  readonly musicVolume?: number;
   /** localStorage key for this browser's high-score table. */
   readonly storageKey?: string;
   /** Take keyboard focus on mount. Defaults to true. */
@@ -117,6 +129,7 @@ export interface PalletBlocksOptions {
 
 const MUTED_KEY = 'pallet-blocks:muted';
 const START_LEVEL_KEY = 'pallet-blocks:start-level';
+const MUSIC_KEY = 'pallet-blocks:music';
 const LAST_NAME_KEY = 'pallet-blocks:last-name';
 const SOFT_DROP_SOUND_GAP_MS = 45;
 const AFTER_GAME_INPUT_GUARD_MS = 700;
@@ -134,7 +147,9 @@ export class PalletBlocksApp {
   private readonly displayCtx: CanvasRenderingContext2D;
   private readonly buffer: HTMLCanvasElement;
   private readonly bufferCtx: CanvasRenderingContext2D;
+  private readonly speaker: Speaker;
   private readonly sfx: Sfx;
+  private readonly music: Music;
   private readonly localScores: LocalScores;
   private readonly resizeObserver: ResizeObserver | null;
   /** Puts the host's element back as it was before the game was mounted. */
@@ -146,6 +161,7 @@ export class PalletBlocksApp {
   private inputGuardUntil = 0;
   private game: Game | null = null;
   private startLevel: number;
+  private musicType: MusicType;
   private nowMs = 0;
   /** Like `nowMs`, but stopped while paused: in-play effects are timed by it. */
   private effectsMs = 0;
@@ -177,7 +193,10 @@ export class PalletBlocksApp {
     this.root = root;
     this.options = options;
     this.startLevel = initialStartLevel(options.startLevel, readString(START_LEVEL_KEY));
-    this.sfx = new Sfx(options.muted ?? readFlag(MUTED_KEY));
+    this.musicType = initialMusicType(readString(MUSIC_KEY));
+    this.speaker = new Speaker(options.muted ?? readFlag(MUTED_KEY));
+    this.sfx = new Sfx(this.speaker);
+    this.music = new Music(this.speaker, options.musicVolume);
     this.localScores = new LocalScores(options.storageKey ?? STORAGE_KEY);
     this.table = this.localScores.load();
     this.lastName = readString(LAST_NAME_KEY) ?? '';
@@ -231,6 +250,13 @@ export class PalletBlocksApp {
       root.focus({ preventScroll: true });
     }
 
+    // A player who has already pressed something on the page, as one opening a
+    // console in a host's game has, hears the title's tune at once.
+    if (navigator.userActivation?.hasBeenActive) {
+      this.speaker.unlock();
+    }
+    this.playTune();
+
     void this.refreshLeaderboard();
     void loadGameFont().then(() => {
       if (this.destroyed) {
@@ -259,6 +285,7 @@ export class PalletBlocksApp {
     if (this.isLive()) {
       this.game?.releaseAll();
       this.screen = pauseOver(this.screen);
+      this.music.pause();
       this.sfx.play('pause');
     }
   }
@@ -293,7 +320,7 @@ export class PalletBlocksApp {
     document.removeEventListener('visibilitychange', this.onVisibilityChange);
     window.removeEventListener('resize', this.onWindowResize);
     this.resizeObserver?.disconnect();
-    this.sfx.close();
+    this.speaker.close();
     this.display.remove();
     this.giveBack();
   }
@@ -309,6 +336,7 @@ export class PalletBlocksApp {
     this.nowMs += dt;
     this.effectsMs = stepEffectsClock(this.effectsMs, this.screen, dt);
     this.update(dt);
+    this.music.update();
     this.render();
     this.frame = requestAnimationFrame(this.tick);
   };
@@ -322,6 +350,7 @@ export class PalletBlocksApp {
       const elapsedMs = screen.elapsedMs + dt;
       if (screen.elapsedMs < READY_MS && elapsedMs >= READY_MS) {
         this.sfx.play('go');
+        this.startOrResumeTune();
         this.pressHeld();
         this.game?.applyPressedLater();
       }
@@ -359,11 +388,11 @@ export class PalletBlocksApp {
       game: this.game,
       nowMs: this.nowMs,
       effectsMs: this.effectsMs,
-      muted: this.sfx.muted,
+      muted: this.speaker.muted,
       focused: this.root.contains(document.activeElement),
       touch: this.touch,
       playerName: this.options.playerName ? cleanName(this.options.playerName) : null,
-      titleItems: this.titleItems().map((item) => this.titleLabel(item)),
+      titleItems: this.titleItems().map((item) => this.titleItem(item)),
       best: this.table[0]?.score ?? 0,
       table: this.table,
       tableTitle: this.leaderboard ? 'LEADERBOARD' : 'HIGH SCORES',
@@ -416,9 +445,12 @@ export class PalletBlocksApp {
           break;
         case 'gameOver':
           this.screen = { kind: 'toppingOut', elapsedMs: 0 };
+          this.music.stop();
           this.sfx.play('gameOver');
           break;
         case 'spawn':
+          // Each time a piece sets, once any full rows have gone.
+          this.music.setDanger(this.game?.inDanger ?? false);
           break;
       }
     }
@@ -515,6 +547,7 @@ export class PalletBlocksApp {
     this.holdRefusedAtMs = null;
     this.highlight = -1;
     this.reported = false;
+    this.music.stop();
     this.sfx.play('ready');
   }
 
@@ -612,6 +645,7 @@ export class PalletBlocksApp {
   private toTitle(): void {
     this.screen = { kind: 'title', cursor: 0 };
     this.game = null;
+    this.playTune();
     if (!this.leaderboard) {
       this.table = this.localScores.load();
     }
@@ -620,9 +654,10 @@ export class PalletBlocksApp {
 
   private toPlaying(paused: Extract<Screen, { kind: 'paused' }>): void {
     this.screen = resumeFrom(paused);
-    // Before GO, the held keys wait for it.
+    // Before GO, the held keys and the tune wait for it.
     if (this.acceptsGameInput()) {
       this.pressHeld();
+      this.startOrResumeTune();
     }
   }
 
@@ -646,19 +681,23 @@ export class PalletBlocksApp {
   // --- Menus -----------------------------------------------------------------------
 
   private titleItems(): TitleItem[] {
-    return this.options.onExit ? ['play', 'level', 'sound', 'exit'] : ['play', 'level', 'sound'];
+    return this.options.onExit
+      ? ['play', 'level', 'music', 'sound', 'exit']
+      : ['play', 'level', 'music', 'sound'];
   }
 
-  private titleLabel(item: TitleItem): string {
+  private titleItem(item: TitleItem): MenuItem {
     switch (item) {
       case 'play':
-        return 'PLAY';
+        return { label: 'PLAY' };
       case 'level':
-        return `LEVEL  < ${this.startLevel} >`;
+        return { label: 'LEVEL', value: `< ${this.startLevel} >` };
+      case 'music':
+        return { label: 'MUSIC', value: this.musicType };
       case 'sound':
-        return `SOUND  ${this.sfx.muted ? 'OFF' : 'ON'}`;
+        return { label: 'SOUND', value: this.speaker.muted ? 'OFF' : 'ON' };
       case 'exit':
-        return 'EXIT';
+        return { label: 'EXIT' };
     }
   }
 
@@ -675,6 +714,8 @@ export class PalletBlocksApp {
           this.setStartLevel(next);
           this.sfx.play('menuMove');
         }
+      } else if (item === 'music') {
+        this.setMusicType(stepMusicType(this.musicType, key === 'left' ? -1 : 1));
       } else if (item === 'sound') {
         this.toggleMute();
       }
@@ -685,6 +726,8 @@ export class PalletBlocksApp {
       } else if (item === 'level') {
         this.setStartLevel(this.startLevel >= MAX_START_LEVEL ? 1 : this.startLevel + 1);
         this.sfx.play('menuMove');
+      } else if (item === 'music') {
+        this.setMusicType(nextMusicType(this.musicType));
       } else if (item === 'sound') {
         this.toggleMute();
       } else {
@@ -773,9 +816,38 @@ export class PalletBlocksApp {
     writeString(START_LEVEL_KEY, String(level));
   }
 
+  /** Moving onto a tune plays it from its beginning, and it is kept in this browser for next time. */
+  private setMusicType(type: MusicType): void {
+    if (type === this.musicType) {
+      return;
+    }
+    this.musicType = type;
+    writeString(MUSIC_KEY, type);
+    this.playTune();
+    this.sfx.play('menuMove');
+  }
+
+  /** Plays the chosen tune from its beginning, or nothing when it is OFF. */
+  private playTune(): void {
+    if (this.musicType === 'OFF') {
+      this.music.stop();
+    } else {
+      this.music.play(TUNES[this.musicType]);
+    }
+  }
+
+  /** At GO: a paused tune carries on where it was, and a new game's starts. */
+  private startOrResumeTune(): void {
+    if (this.music.playing) {
+      this.music.resume();
+    } else {
+      this.playTune();
+    }
+  }
+
   private toggleMute(): void {
-    this.sfx.muted = !this.sfx.muted;
-    writeString(MUTED_KEY, this.sfx.muted ? '1' : '0');
+    this.speaker.muted = !this.speaker.muted;
+    writeString(MUTED_KEY, this.speaker.muted ? '1' : '0');
     this.sfx.play('menuSelect');
   }
 
@@ -787,7 +859,7 @@ export class PalletBlocksApp {
     if (isBrowserShortcut(event, this.isLive())) {
       return;
     }
-    this.sfx.unlock();
+    this.speaker.unlock();
     this.held.press(event.code);
     this.fresh.press(event.code, event.repeat);
     if (this.handleKeyDown(event)) {
@@ -879,7 +951,7 @@ export class PalletBlocksApp {
   };
 
   private readonly onPointerDown = (): void => {
-    this.sfx.unlock();
+    this.speaker.unlock();
     this.focus();
   };
 

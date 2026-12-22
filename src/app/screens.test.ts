@@ -3,10 +3,13 @@ import { CALLOUT_MS } from '../render/scene';
 import {
   MAX_START_LEVEL,
   READY_MS,
+  initialMusicType,
   initialStartLevel,
+  nextMusicType,
   pauseOver,
   resumeFrom,
   stepEffectsClock,
+  stepMusicType,
   type Screen,
 } from './screens';
 
@@ -88,5 +91,28 @@ describe('the start level on opening', () => {
     expect(initialStartLevel(undefined, '0')).toBe(1);
     expect(initialStartLevel(undefined, '99')).toBe(MAX_START_LEVEL);
     expect(initialStartLevel(undefined, '7.6')).toBe(7);
+  });
+});
+
+describe('the choice of tune', () => {
+  it('opens on the first tune, so a game is never silent until somebody finds the setting', () => {
+    expect(initialMusicType(null)).toBe('A-TYPE');
+    expect(initialMusicType('KAZOO')).toBe('A-TYPE');
+  });
+
+  it('comes back on the one this browser last picked', () => {
+    expect(initialMusicType('C-TYPE')).toBe('C-TYPE');
+    expect(initialMusicType('OFF')).toBe('OFF');
+  });
+
+  it('steps along the list and stops at its ends', () => {
+    expect(stepMusicType('A-TYPE', 1)).toBe('B-TYPE');
+    expect(stepMusicType('A-TYPE', -1)).toBe('A-TYPE');
+    expect(stepMusicType('OFF', 1)).toBe('OFF');
+  });
+
+  it('goes round the whole list on a button that only confirms', () => {
+    expect(nextMusicType('C-TYPE')).toBe('OFF');
+    expect(nextMusicType('OFF')).toBe('A-TYPE');
   });
 });
