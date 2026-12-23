@@ -1,3 +1,4 @@
+import { A_TYPE, B_TYPE } from '../core/rules';
 import { describe, expect, it } from 'vitest';
 import { BUFFER_ROWS, VISIBLE_ROWS } from '../core/board';
 import {
@@ -21,7 +22,9 @@ import {
   topRowShown,
   TOUCH_FOCUS_HINT,
   flashingRows,
-  levelCell,
+  gridBoxes,
+  gridCell,
+  resultStats,
 } from './scene';
 import type { Screen } from '../app/screens';
 
@@ -225,7 +228,10 @@ describe('help bar', () => {
 describe('help bar by touch', () => {
   const screens: Screen[] = [
     { kind: 'title', cursor: 0 },
-    { kind: 'levels', level: 0 },
+    { kind: 'levels', type: 'A-TYPE', level: 0, height: null, on: 'level' },
+    { kind: 'levels', type: 'B-TYPE', level: 0, height: 0, on: 'level' },
+    { kind: 'levels', type: 'B-TYPE', level: 0, height: 0, on: 'height' },
+    { kind: 'tally', elapsedMs: 0 },
     { kind: 'ready', elapsedMs: 0 },
     { kind: 'playing' },
     { kind: 'paused', cursor: 0, readyElapsedMs: null },
@@ -317,12 +323,47 @@ describe("A-TYPE's full rows", () => {
   });
 });
 
-describe("A-TYPE's grid of levels", () => {
-  it('stands in two rows of five, 0 to 4 over 5 to 9', () => {
-    const cells = Array.from({ length: 10 }, (_, level) => levelCell(level));
+describe('the grids of levels and heights', () => {
+  it('stand the levels in two rows of five, 0 to 4 over 5 to 9', () => {
+    const { levels } = gridBoxes(false);
+    const cells = Array.from({ length: 10 }, (_, level) => gridCell(levels, 5, level));
     expect(new Set(cells.slice(0, 5).map(({ y }) => y)).size).toBe(1);
     expect(cells.slice(5).map(({ x }) => x)).toEqual(cells.slice(0, 5).map(({ x }) => x));
     expect(cells[5]!.y).toBeGreaterThan(cells[0]!.y);
     expect(cells[1]!.x).toBe(cells[0]!.x + cells[0]!.width - 1);
+  });
+
+  it('are centred on the screen, one or both, and do not touch', () => {
+    const alone = gridBoxes(false);
+    expect(alone.heights).toBeNull();
+    expect(alone.levels.x * 2 + alone.levels.width).toBe(256);
+    const { levels, heights } = gridBoxes(true);
+    expect(levels.x).toBe(256 - (heights!.x + heights!.width));
+    expect(heights!.x).toBeGreaterThan(levels.x + levels.width + 2);
+  });
+});
+
+describe('what the results say', () => {
+  const game = { score: 1234, level: 9, height: 5, linesShown: 3 };
+
+  it('is the score, level and lines of a game that goes on until it is lost', () => {
+    expect(resultStats({ ...game, rules: A_TYPE, won: false })).toEqual([
+      ['SCORE', '1,234'],
+      ['LEVEL', '9'],
+      ['LINES', '3'],
+    ]);
+  });
+
+  it('is the score of B-TYPE when it is won, and how many lines were left when it is not', () => {
+    expect(resultStats({ ...game, rules: B_TYPE, won: true }).map(([label]) => label)).toEqual([
+      'SCORE',
+      'LEVEL',
+      'HEIGHT',
+    ]);
+    expect(resultStats({ ...game, rules: B_TYPE, won: false })).toEqual([
+      ['LEVEL', '9'],
+      ['HEIGHT', '5'],
+      ['LINES', '3'],
+    ]);
   });
 });

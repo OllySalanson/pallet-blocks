@@ -3,9 +3,11 @@ import { CALLOUT_MS } from '../render/scene';
 import {
   MAX_START_LEVEL,
   READY_MS,
+  GRID_HEIGHTS,
+  HEIGHT_COLUMNS,
   initialGameType,
-  initialGridLevel,
   initialMusicType,
+  initialOnGrid,
   initialStartLevel,
   moveOnGrid,
   nextGameType,
@@ -142,13 +144,15 @@ describe('choosing the game', () => {
   it('stops at both ends of the list with the arrows, and goes round with ENTER', () => {
     expect(stepGameType('MARATHON', -1)).toBe('MARATHON');
     expect(stepGameType('MARATHON', 1)).toBe('A-TYPE');
-    expect(stepGameType('A-TYPE', 1)).toBe('A-TYPE');
-    expect(nextGameType('A-TYPE')).toBe('MARATHON');
+    expect(stepGameType('A-TYPE', 1)).toBe('B-TYPE');
+    expect(stepGameType('B-TYPE', 1)).toBe('B-TYPE');
+    expect(nextGameType('B-TYPE')).toBe('MARATHON');
   });
 
-  it("puts PLAY first, and leaves A-TYPE's level for its own screen", () => {
+  it('puts PLAY first, and leaves the levels of A-TYPE and B-TYPE for their own screen', () => {
     expect(titleItemsFor('MARATHON', true)).toEqual(['play', 'game', 'level', 'music', 'sound', 'exit']);
     expect(titleItemsFor('A-TYPE', false)).toEqual(['play', 'game', 'music', 'sound']);
+    expect(titleItemsFor('B-TYPE', false)).toEqual(['play', 'game', 'music', 'sound']);
   });
 
   it('keeps GAME in one place whichever game is chosen, so the cursor stays on it', () => {
@@ -158,7 +162,7 @@ describe('choosing the game', () => {
   });
 });
 
-describe("A-TYPE's grid of levels", () => {
+describe('the grids of levels and heights', () => {
   it('moves along the numbers and from one row into the next', () => {
     expect(moveOnGrid(3, 'right')).toBe(4);
     expect(moveOnGrid(4, 'right')).toBe(5);
@@ -179,11 +183,21 @@ describe("A-TYPE's grid of levels", () => {
     ]).toEqual([0, 9, 4, 5]);
   });
 
-  it('opens on the level this browser last picked, else 0', () => {
-    expect(initialGridLevel(null)).toBe(0);
-    expect(initialGridLevel('7')).toBe(7);
+  it('has the heights in two rows of three, 0 to 5', () => {
+    const move = (at: number, key: 'up' | 'down' | 'right') =>
+      moveOnGrid(at, key, HEIGHT_COLUMNS, GRID_HEIGHTS);
+    expect([move(1, 'down'), move(4, 'up'), move(2, 'right'), move(5, 'right'), move(3, 'down')]).toEqual([
+      4, 1, 3, 5, 3,
+    ]);
+  });
+
+  it('opens on the number this browser last picked, else 0', () => {
+    expect(initialOnGrid(null)).toBe(0);
+    expect(initialOnGrid('7')).toBe(7);
+    expect(initialOnGrid('5', GRID_HEIGHTS)).toBe(5);
+    expect(initialOnGrid('6', GRID_HEIGHTS)).toBe(0);
     for (const saved of ['', '10', '-1', '2.5', 'x']) {
-      expect(initialGridLevel(saved)).toBe(0);
+      expect(initialOnGrid(saved)).toBe(0);
     }
   });
 });

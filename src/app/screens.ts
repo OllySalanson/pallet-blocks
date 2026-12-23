@@ -2,11 +2,22 @@ import { MUSIC_TYPES, type MusicType } from '../audio/tunes';
 import { GAME_TYPES, type GameType } from '../core/rules';
 import type { MenuKey } from './keys';
 
+/** The games whose level is chosen on a grid of its own, after PLAY. */
+export type GridGame = Exclude<GameType, 'MARATHON'>;
+
 /** Where the game is: which screen is up, and that screen's own state. */
 export type Screen =
   | { readonly kind: 'title'; readonly cursor: number }
-  /** A-TYPE's levels to choose from, and the three best scores of the one chosen. */
-  | { readonly kind: 'levels'; readonly level: number }
+  /** A-TYPE's and B-TYPE's levels to choose from, B-TYPE's heights, and the three best scores of what is chosen. */
+  | {
+      readonly kind: 'levels';
+      readonly type: GridGame;
+      readonly level: number;
+      /** Which height is chosen, or null for a game that has none. */
+      readonly height: number | null;
+      /** Which of the two grids the keys are moving on. */
+      readonly on: 'level' | 'height';
+    }
   | { readonly kind: 'ready'; readonly elapsedMs: number }
   | { readonly kind: 'playing' }
   | {
@@ -16,6 +27,8 @@ export type Screen =
       readonly readyElapsedMs: number | null;
     }
   | { readonly kind: 'toppingOut'; readonly elapsedMs: number }
+  /** A game won: its rows are counted up, one kind at a time. */
+  | { readonly kind: 'tally'; readonly elapsedMs: number }
   | {
       readonly kind: 'nameEntry';
       readonly name: string;
@@ -37,11 +50,13 @@ export const RESULT_ITEMS = ['PLAY AGAIN', 'TITLE'] as const;
 
 export const MAX_START_LEVEL = 15;
 
-/** A-TYPE's levels stand in two rows of five, 0 to 9. */
+/** The levels stand in two rows of five, 0 to 9, and the heights in two of three, 0 to 5. */
 export const GRID_COLUMNS = 5;
 export const GRID_LEVELS = 10;
+export const HEIGHT_COLUMNS = 3;
+export const GRID_HEIGHTS = 6;
 
-/** What the title offers. A-TYPE's level is chosen after PLAY, on a screen of its own. */
+/** What the title offers. A-TYPE's and B-TYPE's levels are chosen after PLAY, on a screen of their own. */
 export function titleItemsFor(type: GameType, canExit: boolean): TitleItem[] {
   const level: TitleItem[] = type === 'MARATHON' ? ['level'] : [];
   const exit: TitleItem[] = canExit ? ['exit'] : [];
@@ -64,17 +79,17 @@ export function nextGameType(type: GameType): GameType {
   return GAME_TYPES[(GAME_TYPES.indexOf(type) + 1) % GAME_TYPES.length]!;
 }
 
-/** Moves about the grid of levels: along the numbers, from one row into the next, and between the rows. */
-export function moveOnGrid(level: number, key: MenuKey): number {
-  const by = { left: -1, right: 1, up: -GRID_COLUMNS, down: GRID_COLUMNS, confirm: 0, back: 0 }[key];
-  const next = level + by;
-  return next >= 0 && next < GRID_LEVELS ? next : level;
+/** Moves about a grid of numbers from 0: along them, from one row into the next, and between the rows. */
+export function moveOnGrid(at: number, key: MenuKey, columns = GRID_COLUMNS, count = GRID_LEVELS): number {
+  const by = { left: -1, right: 1, up: -columns, down: columns, confirm: 0, back: 0 }[key];
+  const next = at + by;
+  return next >= 0 && next < count ? next : at;
 }
 
-/** The level A-TYPE's grid opens on: the one this browser last picked, else 0. */
-export function initialGridLevel(saved: string | null): number {
-  const level = saved === null || saved.trim() === '' ? NaN : Number(saved);
-  return Number.isInteger(level) && level >= 0 && level < GRID_LEVELS ? level : 0;
+/** Where a grid opens: on the number this browser last picked, else 0. */
+export function initialOnGrid(saved: string | null, count = GRID_LEVELS): number {
+  const at = saved === null || saved.trim() === '' ? NaN : Number(saved);
+  return Number.isInteger(at) && at >= 0 && at < count ? at : 0;
 }
 
 /** The pause menu over a live screen, remembering a countdown it interrupted. */

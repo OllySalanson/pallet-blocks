@@ -21,9 +21,9 @@ const OPEN = BOARD_WIDTH - 1;
  * a neat stack with one column open, and four rows at once down it. The stack
  * is let grow to `high` rows first, and is then brought back down.
  */
-export function plan(seed: number, pieces: number, high: number, type: GameType): Turn[] {
+export function plan(seed: number, pieces: number, high: number, type: GameType, height = 0): Turn[] {
   const rules = RULES[type];
-  const game = new Game({ rules, random: seededRandom(seed), clearDelayMs: 0 });
+  const game = new Game({ rules, height, random: seededRandom(seed), clearDelayMs: 0 });
   const turns: Turn[] = [];
   let reached = false;
   while (turns.length < pieces && !game.isOver) {

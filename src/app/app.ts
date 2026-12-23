@@ -1,7 +1,7 @@
 import { Music } from '../audio/music';
 import { Sfx, type SoundName } from '../audio/sfx';
 import { Speaker } from '../audio/speaker';
-import { TUNES, type MusicType } from '../audio/tunes';
+import { TUNES, WINNING_TUNE, type MusicType } from '../audio/tunes';
 import { VISIBLE_ROWS } from '../core/board';
 import { Game, type GameEvent, type LockResult } from '../core/game';
 import { seededRandom } from '../core/random';
@@ -50,6 +50,8 @@ import {
   CURTAIN_HOLD_MS,
   CURTAIN_ROW_MS,
   GO_MS,
+  GRID_HEIGHTS,
+  HEIGHT_COLUMNS,
   MAX_START_LEVEL,
   PAUSE_ITEMS,
   READY_MS,
@@ -58,7 +60,7 @@ import {
   pauseOver,
   hasScoreToKeep,
   initialGameType,
-  initialGridLevel,
+  initialOnGrid,
   initialMusicType,
   initialStartLevel,
   moveOnGrid,
@@ -70,10 +72,12 @@ import {
   stepLevel,
   stepMusicType,
   titleItemsFor,
+  type GridGame,
   type Screen,
   type TitleItem,
 } from './screens';
 import { SoundSetting } from './soundSetting';
+import { tallyAt } from './tally';
 import { fitScale } from './scale';
 
 /** What a finished game reports to its host. */
@@ -98,7 +102,7 @@ export interface PalletBlocksOptions {
    * asked to type one; it is also shown in the title bar.
    */
   readonly playerName?: string;
-  /** Called once at the end of every MARATHON, after any name entry. A-TYPE's scores stay in this browser. */
+  /** Called once at the end of every MARATHON, after any name entry. The other games' scores stay in this browser. */
   readonly onGameOver?: (result: GameOverResult) => void | Promise<void>;
   /**
    * Called when the player chooses EXIT on the title screen (or presses Esc
@@ -152,7 +156,11 @@ export interface PalletBlocksOptions {
 const MUTED_KEY = 'pallet-blocks:muted';
 const START_LEVEL_KEY = 'pallet-blocks:start-level';
 const GAME_KEY = 'pallet-blocks:game';
-const GRID_LEVEL_KEY = 'pallet-blocks:a-type-level';
+const GRID_LEVEL_KEYS: Readonly<Record<GridGame, string>> = {
+  'A-TYPE': 'pallet-blocks:a-type-level',
+  'B-TYPE': 'pallet-blocks:b-type-level',
+};
+const HEIGHT_KEY = 'pallet-blocks:b-type-height';
 const MUSIC_KEY = 'pallet-blocks:music';
 const LAST_NAME_KEY = 'pallet-blocks:last-name';
 const SOFT_DROP_SOUND_GAP_MS = 45;
@@ -189,8 +197,9 @@ export class PalletBlocksApp {
   private game: Game | null = null;
   private gameType: GameType;
   private startLevel: number;
-  /** The level A-TYPE's grid is on. */
-  private gridLevel: number;
+  /** The levels A-TYPE's and B-TYPE's grids are on, and the height B-TYPE's other one is. */
+  private readonly gridLevels: Record<GridGame, number>;
+  private height: number;
   private musicType: MusicType;
   private nowMs = 0;
   /** Like `nowMs`, but stopped while paused: in-play effects are timed by it. */
@@ -224,7 +233,11 @@ export class PalletBlocksApp {
     this.options = options;
     this.startLevel = initialStartLevel(options.startLevel, readString(START_LEVEL_KEY));
     this.gameType = initialGameType(readString(GAME_KEY));
-    this.gridLevel = initialGridLevel(readString(GRID_LEVEL_KEY));
+    this.gridLevels = {
+      'A-TYPE': initialOnGrid(readString(GRID_LEVEL_KEYS['A-TYPE'])),
+      'B-TYPE': initialOnGrid(readString(GRID_LEVEL_KEYS['B-TYPE'])),
+    };
+    this.height = initialOnGrid(readString(HEIGHT_KEY), GRID_HEIGHTS);
     this.musicType = initialMusicType(readString(MUSIC_KEY));
     this.speaker = new Speaker();
     this.sound = new SoundSetting(this.speaker, options, {
@@ -406,6 +419,12 @@ export class PalletBlocksApp {
       if (elapsedMs >= VISIBLE_ROWS * CURTAIN_ROW_MS + CURTAIN_HOLD_MS) {
         this.finishGame();
       }
+    } else if (screen.kind === 'tally' && this.game) {
+      const elapsedMs = screen.elapsedMs + dt;
+      this.screen = { kind: 'tally', elapsedMs };
+      if (tallyAt(this.game, elapsedMs).ticks > tallyAt(this.game, screen.elapsedMs).ticks) {
+        this.sfx.play('type');
+      }
     }
   }
 
@@ -498,6 +517,14 @@ export class PalletBlocksApp {
         case 'levelUp':
           levelUp = event.level;
           break;
+        case 'won':
+          this.screen = { kind: 'tally', elapsedMs: 0 };
+          this.inputGuardUntil = this.nowMs + AFTER_GAME_INPUT_GUARD_MS;
+          this.music.stop();
+          if (this.musicType !== 'OFF') {
+            this.music.play(WINNING_TUNE, true);
+          }
+          break;
         case 'gameOver':
           this.screen = { kind: 'toppingOut', elapsedMs: 0 };
           this.music.stop();
@@ -574,11 +601,13 @@ export class PalletBlocksApp {
       this.sfx.play('spin');
     }
 
-    const lines = describeLock(lock);
+    // A game with an end to reach counts its points up there, and says nothing of them before.
+    const told = this.game?.scoreCounts ? lock : { ...lock, points: 0 };
+    const lines = describeLock(told);
     if (lines.length > 0) {
-      this.callout = { lines, points: lock.points, atMs: this.effectsMs };
+      this.callout = { lines, points: told.points, atMs: this.effectsMs };
     }
-    const banner = bannerForLock(lock);
+    const banner = bannerForLock(told);
     if (banner) {
       this.showBanner(banner);
     }
@@ -586,12 +615,20 @@ export class PalletBlocksApp {
 
   // --- Flow ----------------------------------------------------------------------
 
-  /** This browser's own table for the game chosen: one for the long game, and one for each level of A-TYPE. */
+  /**
+   * This browser's own table for the game chosen: one for the long game, one for
+   * each level of A-TYPE, and one for each level and height of B-TYPE.
+   */
   private get ownScores(): LocalScores {
     const key = this.options.storageKey ?? STORAGE_KEY;
-    return this.gameType === 'A-TYPE'
-      ? new LocalScores(`${key}:a-type:${this.gridLevel}`, TOP_SIZE)
-      : new LocalScores(key);
+    switch (this.gameType) {
+      case 'MARATHON':
+        return new LocalScores(key);
+      case 'A-TYPE':
+        return new LocalScores(`${key}:a-type:${this.gridLevels['A-TYPE']}`, TOP_SIZE);
+      case 'B-TYPE':
+        return new LocalScores(`${key}:b-type:${this.gridLevels['B-TYPE']}:${this.height}`, TOP_SIZE);
+    }
   }
 
   /** The host's board, which is the long game's. */
@@ -600,10 +637,14 @@ export class PalletBlocksApp {
   }
 
   private get tableTitle(): string {
-    if (this.gameType === 'A-TYPE') {
-      return `A-TYPE LEVEL ${this.gridLevel}`;
+    switch (this.gameType) {
+      case 'MARATHON':
+        return this.leaderboard ? 'LEADERBOARD' : 'HIGH SCORES';
+      case 'A-TYPE':
+        return `A-TYPE LEVEL ${this.gridLevels['A-TYPE']}`;
+      case 'B-TYPE':
+        return `LEVEL ${this.gridLevels['B-TYPE']} HEIGHT ${this.height}`;
     }
-    return this.leaderboard ? 'LEADERBOARD' : 'HIGH SCORES';
   }
 
   private showScores(): void {
@@ -614,7 +655,8 @@ export class PalletBlocksApp {
     const seed = this.options.seed;
     this.game = new Game({
       rules: RULES[this.gameType],
-      startLevel: this.gameType === 'A-TYPE' ? this.gridLevel : this.startLevel,
+      startLevel: this.gameType === 'MARATHON' ? this.startLevel : this.gridLevels[this.gameType],
+      height: this.height,
       random: seed === undefined ? Math.random : seededRandom(seed),
     });
     this.game.drainEvents();
@@ -631,9 +673,14 @@ export class PalletBlocksApp {
     this.sfx.play('ready');
   }
 
+  /** The score the game leaves behind: none, for one with an end that was not reached. */
+  private get keptScore(): number {
+    return this.game?.scoreCounts ? this.game.score : 0;
+  }
+
   /** QUIT, or with `again` RESTART: the score is kept as it is on losing, if there is one. */
   private leaveGame(again: boolean): void {
-    if (this.game && hasScoreToKeep(this.game.score)) {
+    if (hasScoreToKeep(this.keptScore)) {
       this.music.stop();
       this.finishGame(again);
     } else if (again) {
@@ -651,7 +698,7 @@ export class PalletBlocksApp {
     }
     const given = this.options.playerName ? cleanName(this.options.playerName) : null;
     const own = this.ownScores;
-    if (!given && qualifies(own.load(), game.score, own.size)) {
+    if (!given && qualifies(own.load(), this.keptScore, own.size)) {
       this.screen = { kind: 'nameEntry', name: this.lastName, again };
       this.inputGuardUntil = this.nowMs + AFTER_GAME_INPUT_GUARD_MS;
       return;
@@ -668,7 +715,7 @@ export class PalletBlocksApp {
     let rank = -1;
     if (name) {
       const own = this.ownScores;
-      const entry = { name, score: game.score, lines: game.lines, level: game.level };
+      const entry = { name, score: this.keptScore, lines: game.lines, level: game.level };
       const inserted = insertScore(own.load(), entry, own.size);
       rank = inserted.rank;
       if (rank >= 0) {
@@ -683,7 +730,7 @@ export class PalletBlocksApp {
       this.inputGuardUntil = this.nowMs + AFTER_GAME_INPUT_GUARD_MS;
     }
     this.screen = { kind: 'results', cursor: 0, rank };
-    // A host has one board, and A-TYPE's points are not the same points: it is told of the long game only.
+    // A host has one board, and the other games' points are not the same points: it is told of the long game only.
     if (this.gameType === 'MARATHON') {
       this.report({
         score: game.score,
@@ -819,10 +866,10 @@ export class PalletBlocksApp {
     } else if (key === 'confirm') {
       if (item === 'play') {
         this.sfx.play('menuSelect');
-        if (this.gameType === 'A-TYPE') {
-          this.screen = { kind: 'levels', level: this.gridLevel };
-        } else {
+        if (this.gameType === 'MARATHON') {
           this.startGame();
+        } else {
+          this.screen = this.levels(this.gameType, 'level');
         }
       } else if (item === 'game') {
         this.setGameType(nextGameType(this.gameType));
@@ -841,22 +888,60 @@ export class PalletBlocksApp {
     }
   }
 
-  /** A-TYPE's grid of levels. The three best scores under it are those of the level it is on. */
-  private levelsKey(key: MenuKey): void {
+  private levels(type: GridGame, on: 'level' | 'height'): Extract<Screen, { kind: 'levels' }> {
+    const height = type === 'B-TYPE' ? this.height : null;
+    return { kind: 'levels', type, level: this.gridLevels[type], height, on };
+  }
+
+  /** The grid of levels, and B-TYPE's of heights after it. The three best scores under them are those of what is chosen. */
+  private levelsKey(key: MenuKey, { type, on, height }: Extract<Screen, { kind: 'levels' }>): void {
     if (key === 'confirm') {
       this.sfx.play('menuSelect');
-      this.startGame();
-    } else if (key === 'back') {
-      this.toTitle();
-    } else {
-      const level = moveOnGrid(this.gridLevel, key);
-      if (level !== this.gridLevel) {
-        this.gridLevel = level;
-        writeString(GRID_LEVEL_KEY, String(level));
-        this.screen = { kind: 'levels', level };
-        this.showScores();
-        this.sfx.play('menuMove');
+      if (on === 'level' && height !== null) {
+        this.screen = this.levels(type, 'height');
+      } else {
+        this.startGame();
       }
+    } else if (key === 'back') {
+      if (on === 'height') {
+        this.screen = this.levels(type, 'level');
+        this.sfx.play('menuMove');
+      } else {
+        this.toTitle();
+      }
+    } else if (on === 'level') {
+      this.chooseOnGrid(this.gridLevels[type], moveOnGrid(this.gridLevels[type], key), (level) => {
+        this.gridLevels[type] = level;
+        writeString(GRID_LEVEL_KEYS[type], String(level));
+        this.screen = this.levels(type, on);
+      });
+    } else {
+      this.chooseOnGrid(this.height, moveOnGrid(this.height, key, HEIGHT_COLUMNS, GRID_HEIGHTS), (to) => {
+        this.height = to;
+        writeString(HEIGHT_KEY, String(to));
+        this.screen = this.levels(type, on);
+      });
+    }
+  }
+
+  private chooseOnGrid(from: number, to: number, choose: (to: number) => void): void {
+    if (to !== from) {
+      choose(to);
+      this.showScores();
+      this.sfx.play('menuMove');
+    }
+  }
+
+  /** The count after a win: the first press brings it to its end, and the next goes on. */
+  private tallyKey(key: MenuKey, elapsedMs: number): void {
+    if (!this.game || (key !== 'confirm' && key !== 'back')) {
+      return;
+    }
+    this.sfx.play('menuSelect');
+    if (tallyAt(this.game, elapsedMs).done) {
+      this.finishGame();
+    } else {
+      this.screen = { kind: 'tally', elapsedMs: Infinity };
     }
   }
 
@@ -1058,11 +1143,18 @@ export class PalletBlocksApp {
         this.titleKey(key, screen.cursor);
         break;
       case 'levels':
-        this.levelsKey(key);
+        this.levelsKey(key, screen);
         break;
       case 'paused':
         this.pausedKey(key, screen);
         break;
+      case 'tally': {
+        const tallyKey = resultsKeyFor(code, this.touch);
+        if (tallyKey) {
+          this.tallyKey(tallyKey, screen.elapsedMs);
+        }
+        break;
+      }
       case 'results': {
         const resultsKey = resultsKeyFor(code, this.touch);
         if (resultsKey) {

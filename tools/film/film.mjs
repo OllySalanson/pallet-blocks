@@ -9,7 +9,7 @@
  *
  *   seed=7 pieces=40 high=15   the game (`plan`)
  *   music=B-TYPE level=1       what the title is set to
- *   game=A-TYPE                the game to play, from the level its grid is then set to
+ *   game=B-TYPE junk=5         the game to play, from the level and the height its grids are then set to
  *   width=768 height=624       the size of the page; dpr=2 for a phone's screen
  *   plan=http://...            the server to plan on, when filming an older copy
  *   gap=60 think=140           milliseconds between presses, and before each piece
@@ -110,7 +110,7 @@ const TAP = `{
 const planner = await openPage(options.plan ?? url);
 await planner.go();
 const turns = await planner.run(
-  `import('/tools/film/player.ts').then((m) => m.plan(${seed}, ${number('pieces', 40)}, ${number('high', 15)}, ${JSON.stringify(options.game ?? 'MARATHON')}))`,
+  `import('/tools/film/player.ts').then((m) => m.plan(${seed}, ${number('pieces', 40)}, ${number('high', 15)}, ${JSON.stringify(options.game ?? 'MARATHON')}, ${number('junk', 0)}))`,
 );
 await planner.close();
 
@@ -128,6 +128,8 @@ await page.send('Page.addScriptToEvaluateOnNewDocument', {
     localStorage.setItem('pallet-blocks:music', ${JSON.stringify(options.music ?? 'A-TYPE')});
     localStorage.setItem('pallet-blocks:game', ${JSON.stringify(options.game ?? 'MARATHON')});
     localStorage.setItem('pallet-blocks:a-type-level', ${JSON.stringify(options.level ?? '0')});
+    localStorage.setItem('pallet-blocks:b-type-level', ${JSON.stringify(options.level ?? '0')});
+    localStorage.setItem('pallet-blocks:b-type-height', ${JSON.stringify(options.junk ?? '0')});
     localStorage.setItem('pallet-blocks:start-level', ${JSON.stringify(options.level ?? '1')});`,
 });
 await page.go();
@@ -151,8 +153,8 @@ const press = async (code) => {
 };
 await sleep(number('title', 1200));
 await press('Enter');
-if (options.game === 'A-TYPE') {
-  // Its levels come up first.
+// The levels come up first, and then the heights.
+for (let grids = { 'A-TYPE': 1, 'B-TYPE': 2 }[options.game] ?? 0; grids > 0; grids -= 1) {
   await sleep(number('title', 1200));
   await press('Enter');
 }

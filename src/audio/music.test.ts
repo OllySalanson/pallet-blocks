@@ -58,6 +58,14 @@ describe('music', () => {
     expect(listen(music, 1000)).toBe('abcdabcdab');
   });
 
+  it('plays a tune once through when that is what is asked, and the next one round and round again', () => {
+    const music = new Music(speaker);
+    music.play(TUNE, true);
+    expect(listen(music, 1000)).toBe('abcd');
+    music.play(TUNE);
+    expect(listen(music, 600)).toBe('abcdab');
+  });
+
   it('keeps time however few frames a second the page draws', () => {
     const music = new Music(speaker);
     music.play(TUNE);
