@@ -54,6 +54,10 @@ describe('best score', () => {
     expect(bestShown({ kind: 'results', cursor: 0, rank: -1 }, 0, 174)).toBe(0);
     expect(bestShown({ kind: 'results', cursor: 0, rank: 0 }, 174, 174)).toBe(174);
   });
+
+  it('does not give away a score that is still being counted', () => {
+    expect(bestShown({ kind: 'tally', elapsedMs: 100 }, 100, 250)).toBe(100);
+  });
 });
 
 describe('names in a table', () => {

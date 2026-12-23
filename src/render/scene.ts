@@ -1148,9 +1148,10 @@ export function tableRows(table: readonly ScoreEntry[], highlight: number, count
  * The BEST box. While a game is on, its score counts as soon as it passes the
  * best. Once the results are up, the score has been saved or skipped, so the
  * box shows the top of the table the player can see, not a score Esc threw away.
+ * Nor does it give a score away that is still being counted.
  */
 export function bestShown(screen: Screen, best: number, score: number): number {
-  return screen.kind === 'results' ? best : Math.max(best, score);
+  return screen.kind === 'results' || screen.kind === 'tally' ? best : Math.max(best, score);
 }
 
 /** Minutes and seconds. */
