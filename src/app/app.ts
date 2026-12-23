@@ -64,6 +64,7 @@ import {
   type Screen,
   type TitleItem,
 } from './screens';
+import { SoundSetting } from './soundSetting';
 import { fitScale } from './scale';
 
 /** What a finished game reports to its host. */
@@ -103,11 +104,22 @@ export interface PalletBlocksOptions {
   readonly loadLeaderboard?: () => Promise<readonly LeaderboardEntry[]>;
   /** The level the LEVEL option starts on, 1 to 15. Default: the one this browser last picked, else 1. */
   readonly startLevel?: number;
-  /** Start with sound off. The player can still toggle it with M. */
+  /**
+   * Whether the sound is off, music and all, for a host with a sound setting of
+   * its own. Given at all, true or false, the host's setting is the one that
+   * counts: this browser's own is neither read nor kept. The player can still
+   * change it with M, or SOUND on the title: see `onMutedChange`.
+   */
   readonly muted?: boolean;
   /**
-   * How loud the tunes are, from 0 (none at all) to 1, for a host with a music
-   * setting of its own. Default 1. Sound effects are not changed by it.
+   * Called when the player turns the sound off or on in the game, so a host's
+   * own setting can follow. Not called for `setMuted`.
+   */
+  readonly onMutedChange?: (muted: boolean) => void;
+  /**
+   * How loud the tunes are, for a host with a music setting of its own: 0 is no
+   * music, 1 (the default) the level they are written at, and up to 3 louder.
+   * Sound effects are not changed by it.
    */
   readonly musicVolume?: number;
   /** localStorage key for this browser's high-score table. */
@@ -149,6 +161,7 @@ export class PalletBlocksApp {
   private readonly buffer: HTMLCanvasElement;
   private readonly bufferCtx: CanvasRenderingContext2D;
   private readonly speaker: Speaker;
+  private readonly sound: SoundSetting;
   private readonly sfx: Sfx;
   private readonly music: Music;
   private readonly localScores: LocalScores;
@@ -195,7 +208,11 @@ export class PalletBlocksApp {
     this.options = options;
     this.startLevel = initialStartLevel(options.startLevel, readString(START_LEVEL_KEY));
     this.musicType = initialMusicType(readString(MUSIC_KEY));
-    this.speaker = new Speaker(options.muted ?? readFlag(MUTED_KEY));
+    this.speaker = new Speaker();
+    this.sound = new SoundSetting(this.speaker, options, {
+      read: () => readString(MUTED_KEY) === '1',
+      write: (on) => writeString(MUTED_KEY, on ? '1' : '0'),
+    });
     this.sfx = new Sfx(this.speaker);
     this.music = new Music(this.speaker, options.musicVolume);
     this.localScores = new LocalScores(options.storageKey ?? STORAGE_KEY);
@@ -311,6 +328,11 @@ export class PalletBlocksApp {
     this.touch = on;
   }
 
+  /** The host's sound setting has changed: see `PalletBlocksOptions.muted`. */
+  setMuted(muted: boolean): void {
+    this.sound.set(muted);
+  }
+
   destroy(): void {
     this.destroyed = true;
     cancelAnimationFrame(this.frame);
@@ -389,7 +411,7 @@ export class PalletBlocksApp {
       game: this.game,
       nowMs: this.nowMs,
       effectsMs: this.effectsMs,
-      muted: this.speaker.muted,
+      muted: this.sound.muted,
       focused: this.root.contains(document.activeElement),
       touch: this.touch,
       playerName: this.options.playerName ? cleanName(this.options.playerName) : null,
@@ -712,7 +734,7 @@ export class PalletBlocksApp {
       case 'music':
         return { label: 'MUSIC', value: this.musicType };
       case 'sound':
-        return { label: 'SOUND', value: this.speaker.muted ? 'OFF' : 'ON' };
+        return { label: 'SOUND', value: this.sound.muted ? 'OFF' : 'ON' };
       case 'exit':
         return { label: 'EXIT' };
     }
@@ -864,8 +886,7 @@ export class PalletBlocksApp {
   }
 
   private toggleMute(): void {
-    this.speaker.muted = !this.speaker.muted;
-    writeString(MUTED_KEY, this.speaker.muted ? '1' : '0');
+    this.sound.toggle();
     this.sfx.play('menuSelect');
   }
 
@@ -1010,10 +1031,6 @@ export class PalletBlocksApp {
     this.display.style.height = `${deviceHeight / dpr}px`;
     this.render();
   }
-}
-
-function readFlag(key: string): boolean {
-  return readString(key) === '1';
 }
 
 function readString(key: string): string | null {

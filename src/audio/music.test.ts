@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { audible, FakeContext } from './fakeAudio';
-import { LOOKAHEAD_S, Music } from './music';
+import { LOOKAHEAD_S, LOUDEST, Music } from './music';
 import { Speaker } from './speaker';
 import type { Tune } from './tunes';
 
@@ -129,6 +129,21 @@ describe('music', () => {
     const music = new Music(speaker, 0);
     music.play(TUNE);
     expect(listen(music, 500)).toBe('');
+  });
+
+  it('is as loud as the host sets it, up to three times its own level', () => {
+    const levelAt = (volume: number) => {
+      const music = new Music(speaker, volume);
+      music.play(TUNE);
+      const before = audible(ctx).length;
+      music.update();
+      const [bus] = [...audible(ctx)[before]!.outputs].flatMap((node) => [...node.outputs]);
+      return bus!.gain.value;
+    };
+    expect(levelAt(1)).toBe(1);
+    expect(levelAt(0.35)).toBe(0.35);
+    expect(levelAt(2.2)).toBe(2.2);
+    expect(levelAt(50)).toBe(LOUDEST);
   });
 
   it('waits for the first key press, and starts from the beginning', () => {

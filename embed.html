@@ -51,6 +51,10 @@
         width: 100%;
         box-sizing: border-box;
       }
+      input[type='checkbox'] {
+        width: auto;
+        margin: 0 4px 0 0;
+      }
       @media (max-width: 760px) {
         main {
           grid-template-columns: minmax(0, 1fr);
@@ -66,13 +70,15 @@
         <ol id="board"></ol>
         <label>Player name <input id="name" value="ASH" maxlength="10" /></label>
         <p><button id="remount" type="button">Remount with this name</button></p>
+        <label><input id="sound" type="checkbox" checked /> Sound</label>
         <p id="last"></p>
       </aside>
     </main>
     <script type="module">
       // A stand-in for a host page: it mounts the game with a player's name,
       // records every finished game on its own leaderboard, and lets the game
-      // show that leaderboard on its title and results screens.
+      // show that leaderboard on its title and results screens. It has a sound
+      // setting of its own, which the game's follows and changes.
       import { mountPalletBlocks } from './src/embed.ts';
 
       const KEY = 'pallet-blocks-demo:leaderboard';
@@ -89,12 +95,19 @@
         );
       };
 
+      const sound = document.getElementById('sound');
+      sound.addEventListener('change', () => game.setMuted(!sound.checked));
+
       let game;
       const mount = () => {
         game?.destroy();
         const playerName = document.getElementById('name').value;
         game = mountPalletBlocks(document.getElementById('console'), {
           playerName,
+          muted: !sound.checked,
+          onMutedChange: (muted) => {
+            sound.checked = !muted;
+          },
           onGameOver: async ({ score, lines, level, name }) => {
             document.getElementById('last').textContent =
               `Last game: ${score} points, ${lines} lines, level ${level}.`;

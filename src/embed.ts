@@ -27,6 +27,8 @@ export interface PalletBlocksHandle {
   focus(): void;
   /** Says whether the host's touch pad is what is playing, as the `touch` option does at mount. */
   setTouch(on: boolean): void;
+  /** Turns the sound off or on with the host's own setting, as the `muted` option does at mount. */
+  setMuted(muted: boolean): void;
   /** Stops the game, silences it, and removes everything it added to the element. */
   destroy(): void;
 }
@@ -47,6 +49,7 @@ export function mountPalletBlocks(
     restart: () => app.restart(),
     focus: () => app.focus(),
     setTouch: (on) => app.setTouch(on),
+    setMuted: (muted) => app.setMuted(muted),
     destroy: () => app.destroy(),
   };
 }

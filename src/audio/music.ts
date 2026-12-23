@@ -1,6 +1,9 @@
 import { layOut, type DrumName, type Instrument, type PlayedNote, type Tune, type WaveName } from './tunes';
 import type { Speaker } from './speaker';
 
+/** The most a host may turn the tunes up: three times the level they are written at, short of clipping. */
+export const LOUDEST = 3;
+
 /** Notes are handed to the audio clock this far ahead, so a slow frame never leaves a hole in the tune. */
 export const LOOKAHEAD_S = 0.25;
 
@@ -49,10 +52,10 @@ export class Music {
   /** This tune's own volume, dropped to cut every note already booked. */
   private bus: { readonly gain: GainNode; readonly output: GainNode } | null = null;
 
-  /** `volume` is the host's music setting, from 0 (no music) to 1. */
+  /** `volume` is the host's music setting: 0 is no music, 1 the level the tunes are written at. */
   constructor(speaker: Speaker, volume = 1) {
     this.speaker = speaker;
-    this.volume = Math.min(1, Math.max(0, volume));
+    this.volume = Math.min(LOUDEST, Math.max(0, volume));
   }
 
   /** The tune that is on, whether or not it is paused. */
