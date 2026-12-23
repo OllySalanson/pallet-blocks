@@ -1,6 +1,7 @@
 import { MUSIC_TYPES, type MusicType } from '../audio/tunes';
 import { GAME_TYPES, type GameType } from '../core/rules';
 import type { MenuKey } from './keys';
+import type { RocketSize } from './rocket';
 
 /** The games whose level is chosen on a grid of its own, after PLAY. */
 export type GridGame = Exclude<GameType, 'MARATHON'>;
@@ -27,6 +28,8 @@ export type Screen =
       readonly readyElapsedMs: number | null;
     }
   | { readonly kind: 'toppingOut'; readonly elapsedMs: number }
+  /** A rocket goes up for a great score, before the name is asked for. */
+  | { readonly kind: 'rocket'; readonly size: RocketSize; readonly elapsedMs: number }
   /** A game won: its rows are counted up, one kind at a time. */
   | { readonly kind: 'tally'; readonly elapsedMs: number }
   | {

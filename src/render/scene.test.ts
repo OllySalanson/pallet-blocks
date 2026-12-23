@@ -1,3 +1,4 @@
+import { LIFT_OFF_MS, ROCKET_MS, SMOKE_MS } from '../app/rocket';
 import { A_TYPE, B_TYPE } from '../core/rules';
 import { describe, expect, it } from 'vitest';
 import { BUFFER_ROWS, VISIBLE_ROWS } from '../core/board';
@@ -25,6 +26,7 @@ import {
   gridBoxes,
   gridCell,
   resultStats,
+  smokePuffs,
 } from './scene';
 import type { Screen } from '../app/screens';
 
@@ -236,6 +238,7 @@ describe('help bar by touch', () => {
     { kind: 'levels', type: 'B-TYPE', level: 0, height: 0, on: 'level' },
     { kind: 'levels', type: 'B-TYPE', level: 0, height: 0, on: 'height' },
     { kind: 'tally', elapsedMs: 0 },
+    { kind: 'rocket', size: 1, elapsedMs: 0 },
     { kind: 'ready', elapsedMs: 0 },
     { kind: 'playing' },
     { kind: 'paused', cursor: 0, readyElapsedMs: null },
@@ -369,5 +372,21 @@ describe('what the results say', () => {
       ['HEIGHT', '5'],
       ['LINES', '3'],
     ]);
+  });
+});
+
+describe("the smoke about a rocket's pad", () => {
+  it('starts with the smoke, is thickest as the rocket goes, and has cleared before the end', () => {
+    expect(smokePuffs(SMOKE_MS - 1)).toEqual([]);
+    expect(smokePuffs(LIFT_OFF_MS).length).toBeGreaterThan(smokePuffs(SMOKE_MS + 500).length);
+    expect(smokePuffs(ROCKET_MS)).toEqual([]);
+  });
+
+  it('stays on the screen', () => {
+    for (let ms = 0; ms <= ROCKET_MS; ms += 50) {
+      for (const { x, radius } of smokePuffs(ms)) {
+        expect(Math.abs(x) + radius).toBeLessThan(128);
+      }
+    }
   });
 });

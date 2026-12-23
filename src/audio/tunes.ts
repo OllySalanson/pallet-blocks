@@ -10,6 +10,8 @@
  *   computer version of 1988, and the winning tune of the 1989 handheld.
  * - C-TYPE: Bach, the Menuet of the French Suite No. 3 (BWV 814, about 1722).
  *   The third tune of the 1989 handheld.
+ * - When a rocket goes up: Bizet, the Toreador Song (Carmen, 1875). In the
+ *   endings of the 1989 living-room game.
  *
  * A voice is written as notes and rests with bars between them: `f#5:2` is F
  * sharp in octave 5 for two steps, `-` is a rest, and a length of one step is
@@ -268,6 +270,46 @@ const MENUET: Tune = {
   },
 };
 
+// --- The rocket's: the Toreador Song ----------------------------------------------
+// 2/4 in F, twelve steps to a crotchet so that its triplets are whole. The song
+// as the prelude first has it, quietly, over the basses' march; its last bar
+// leads back to its first.
+
+const TOREADOR: Tune = {
+  barSteps: 24,
+  stepMs: 43,
+  dangerRate: 1,
+  instruments: {
+    lead: { wave: 'pulse25', volume: 0.3, sustain: 0.6, decay: 0.2, gate: 0.9 },
+    harmony: { wave: 'pulse12', volume: 0.13, sustain: 0.3, decay: 0.12, gate: 0.7 },
+    bass: { wave: 'bass', volume: 0.3, sustain: 0.5, decay: 0.15, gate: 0.8 },
+  },
+  voices: {
+    lead: bars(
+      'c5:12 d5:9 c5:3 | a4:12 a4:12 | a4:9 g4:3 a4:9 a#4:3 | a4:18 -:6',
+      'a#4:12 g4:9 c5:3 | a4:18 -:6 | f4:12 d4:9 g4:3 | c4:18 -:6',
+      'g4:24 | g4:6 d5:6 c5:6 a#4:6 | a4:6 g4:6 a4:6 a#4:6 | a4:18 -:6',
+      'e4:12 a4:12 | a4:12 g#4:9 b4:3 | e5:24 | e5:24',
+      'e5:6 d5:2 e5:2 d5:2 c5:6 d5:6 | g4:6 a4:6 a#4:12 | a#4:6 a4:2 a#4:2 a4:2 f4:6 d5:6 | c5:18 -:6',
+    ),
+    harmony: bars(
+      times(4, 'a3:6 -:6 c4:6 -:6'),
+      'd4:6 -:6 a#3:6 -:6 | c4:6 -:6 c4:6 -:6 | c4:6 -:6 b3:6 -:6 | g3:6 -:6 g3:6 -:6',
+      'd4:6 -:6 a#3:6 -:6 | d4:6 -:6 d4:6 -:6 | d4:6 -:6 a3:6 -:6 | a3:6 -:6 a3:6 -:6',
+      'c4:6 -:6 a3:6 -:6 | d4:6 -:6 b3:6 -:6 | c#4:6 -:6 c#4:6 -:6 | a3:6 -:6 a3:6 -:6',
+      'd4:6 -:6 d4:6 -:6 | d4:6 -:6 d4:6 -:6 | -:24 | -:6 a3:2 a#3:2 a3:2 f3:6 a#3:6',
+    ),
+    bass: bars(
+      times(4, 'f3:6 -:6 c3:6 -:6'),
+      'g3:6 -:6 c3:6 -:6 | f3:6 -:6 e3:6 -:6 | d3:6 -:6 g2:6 -:6 | c3:6 -:6 c3:6 -:6',
+      'a#2:6 -:6 d3:6 -:6 | a#2:6 -:6 g2:6 -:6 | f3:6 -:6 d3:6 -:6 | f3:6 -:6 d3:6 -:6',
+      'e3:6 -:6 c3:6 -:6 | b2:6 -:6 e3:6 -:6 | a2:6 -:6 e3:6 -:6 | c#3:6 -:6 a2:6 -:6',
+      'a#2:6 -:6 d3:6 -:6 | a#2:6 -:6 g2:6 -:6 | c3:6 -:18 | c3:6 -:18',
+    ),
+    drums: bars(times(18, 'k:6 h:6 s:6 h:6'), 'k:12 -:12', 'k:12 s:6 s:6'),
+  },
+};
+
 export const TUNES: Readonly<Record<Exclude<MusicType, 'OFF'>, Tune>> = {
   'A-TYPE': PLUM,
   'B-TYPE': TREPAK,
@@ -276,6 +318,9 @@ export const TUNES: Readonly<Record<Exclude<MusicType, 'OFF'>, Tune>> = {
 
 /** What plays, once through, when a game of 25 rows is won: the 1989 handheld's own choice. */
 export const WINNING_TUNE = TREPAK;
+
+/** What plays as a rocket goes up: Bizet, the Toreador Song (Carmen, 1875), as in the 1989 living-room game's endings. */
+export const ROCKET_TUNE = TOREADOR;
 
 /** One note or drum, as it is played. */
 export interface PlayedNote {

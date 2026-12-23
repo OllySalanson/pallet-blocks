@@ -42,6 +42,8 @@ export interface Rules {
   /** The most HEIGHT there is to choose, and how many rows of junk each one of it starts with. */
   readonly mostHeight: number;
   readonly junkRowsPerHeight: number;
+  /** Whether a rocket goes up for a great score when the game is lost. */
+  readonly rockets: boolean;
 }
 
 /** The game as it is played today. */
@@ -63,6 +65,7 @@ export const MARATHON: Rules = {
   goalLines: null,
   mostHeight: 0,
   junkRowsPerHeight: 0,
+  rockets: false,
 };
 
 /** Some pictures of the 1989 handheld game's, in milliseconds. It drew 59.73 a second. */
@@ -102,6 +105,7 @@ export const A_TYPE: Rules = {
   goalLines: null,
   mostHeight: 0,
   junkRowsPerHeight: 0,
+  rockets: true,
 };
 
 /**
@@ -117,6 +121,7 @@ export const B_TYPE: Rules = {
   goalLines: 25,
   mostHeight: 5,
   junkRowsPerHeight: 2,
+  rockets: false,
 };
 
 export const RULES: Readonly<Record<GameType, Rules>> = {

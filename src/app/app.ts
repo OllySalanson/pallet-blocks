@@ -1,7 +1,7 @@
 import { Music } from '../audio/music';
 import { Sfx, type SoundName } from '../audio/sfx';
 import { Speaker } from '../audio/speaker';
-import { TUNES, WINNING_TUNE, type MusicType } from '../audio/tunes';
+import { ROCKET_TUNE, TUNES, WINNING_TUNE, type MusicType } from '../audio/tunes';
 import { VISIBLE_ROWS } from '../core/board';
 import { Game, type GameEvent, type LockResult } from '../core/game';
 import { seededRandom } from '../core/random';
@@ -76,6 +76,7 @@ import {
   type Screen,
   type TitleItem,
 } from './screens';
+import { ROCKET_MS, rocketCues, rocketFor } from './rocket';
 import { SoundSetting } from './soundSetting';
 import { tallyAt } from './tally';
 import { fitScale } from './scale';
@@ -417,6 +418,13 @@ export class PalletBlocksApp {
       const elapsedMs = screen.elapsedMs + dt;
       this.screen = { kind: 'toppingOut', elapsedMs };
       if (elapsedMs >= VISIBLE_ROWS * CURTAIN_ROW_MS + CURTAIN_HOLD_MS) {
+        this.afterCurtain();
+      }
+    } else if (screen.kind === 'rocket') {
+      const elapsedMs = screen.elapsedMs + dt;
+      this.screen = { ...screen, elapsedMs };
+      this.playRocket(screen.elapsedMs, elapsedMs);
+      if (elapsedMs >= ROCKET_MS) {
         this.finishGame();
       }
     } else if (screen.kind === 'tally' && this.game) {
@@ -687,6 +695,28 @@ export class PalletBlocksApp {
       this.startGame();
     } else {
       this.toTitle();
+    }
+  }
+
+  /** The well has filled up. A great score at 1989's points sends a rocket up before anything else. */
+  private afterCurtain(): void {
+    const size = this.game ? rocketFor(this.game.rules, this.game.score) : null;
+    if (size === null) {
+      this.finishGame();
+    } else {
+      this.screen = { kind: 'rocket', size, elapsedMs: 0 };
+      this.inputGuardUntil = this.nowMs + AFTER_GAME_INPUT_GUARD_MS;
+    }
+  }
+
+  /** The rocket's smoke, then its engine, then its tune, which goes on until the title. */
+  private playRocket(fromMs: number, toMs: number): void {
+    for (const cue of rocketCues(fromMs, toMs)) {
+      if (cue !== 'liftOff') {
+        this.sfx.play(cue);
+      } else if (this.musicType !== 'OFF') {
+        this.music.play(ROCKET_TUNE);
+      }
     }
   }
 
@@ -1148,6 +1178,14 @@ export class PalletBlocksApp {
       case 'paused':
         this.pausedKey(key, screen);
         break;
+      case 'rocket': {
+        const rocketKey = resultsKeyFor(code, this.touch);
+        if (rocketKey === 'confirm' || rocketKey === 'back') {
+          this.sfx.endRoar();
+          this.finishGame();
+        }
+        break;
+      }
       case 'tally': {
         const tallyKey = resultsKeyFor(code, this.touch);
         if (tallyKey) {

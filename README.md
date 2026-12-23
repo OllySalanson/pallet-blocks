@@ -52,7 +52,9 @@ A piece handles the same in all of them.
   about it.
 - **A-TYPE** is the long game of the 1989 handheld: its speeds, its points, its
   long proud stop when rows go, and its levels, 0 to 9, on a grid of their own
-  after PLAY. Each level keeps its own three best scores.
+  after PLAY. Each level keeps its own three best scores. Lose with 100,000
+  points or more and a rocket goes up, a bigger one at 150,000 and the biggest at
+  200,000, to Bizet's Toreador Song (unless MUSIC is OFF).
 - **B-TYPE** is the 1989 handheld's other game: clear 25 rows. LINES counts down
   to nought, and the level never goes up. After the level comes HEIGHT, 0 to 5:
   how much junk to start over, two rows for each. There is no score until it is
