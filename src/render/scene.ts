@@ -43,21 +43,11 @@ import {
   WELL_GRID,
   type BlockTones,
 } from './palette';
+import { BAR_HEIGHT, CELL, sideNameAt, titleBoxes, WIDE, type Layout, type Rect } from './layout';
 import { ROCKETS, ROCKET_COLOURS } from './rockets';
 import { targetAt, type PlacedTarget, type Target } from './targets';
 import type { PixelFont, TextStyle } from './pixelFont';
 
-/** The game's own resolution. It is drawn at this size and scaled up by whole pixels. */
-export const SCREEN_WIDTH = 256;
-export const SCREEN_HEIGHT = 208;
-
-export const CELL = 8;
-const BAR_HEIGHT = 16;
-
-/** The well: a cream window with a dark field inset two pixels inside its frame. */
-const WELL_FRAME = { x: 85, y: 21, width: 86, height: 166 };
-const FIELD_X = WELL_FRAME.x + 3;
-const FIELD_Y = WELL_FRAME.y + 3;
 const FIELD_WIDTH = BOARD_WIDTH * CELL;
 const FIELD_HEIGHT = VISIBLE_ROWS * CELL;
 
@@ -90,47 +80,33 @@ export function piecesShown(screen: Screen): boolean {
   return screen.kind !== 'paused';
 }
 
-const COLUMN_WIDTH = 74;
-const LEFT_X = 5;
-const RIGHT_X = SCREEN_WIDTH - 5 - COLUMN_WIDTH;
-
-const HOLD_BOX = { x: LEFT_X, y: 21, width: COLUMN_WIDTH, height: 42 };
-const STATS_BOX = { x: LEFT_X, y: 67, width: COLUMN_WIDTH, height: 58 };
-const CALLOUT_BOX = { x: LEFT_X, y: 129, width: COLUMN_WIDTH, height: 58 };
-const NEXT_BOX = { x: RIGHT_X, y: 21, width: COLUMN_WIDTH, height: 124 };
-const BEST_BOX = { x: RIGHT_X, y: 149, width: COLUMN_WIDTH, height: 38 };
-
-/** The grid of levels, alone or with the heights beside it, and under them the best scores of what is chosen. */
-const GRID_BOX = { y: 46, height: 64 };
-const LEVELS_WIDTH = 130;
-const HEIGHTS_WIDTH = 86;
-const GRIDS_GAP = 8;
-const TOP_BOX = { x: 53, y: 118, width: 150, height: 60 };
-const GRID_CELL = { width: 23, height: 18 };
+const GRID_CELL_HEIGHT = 18;
 
 /** The windows of the levels and, for a game that has them, the heights: centred on the screen together. */
-export function gridBoxes(withHeights: boolean): { levels: Rect; heights: Rect | null } {
-  const width = LEVELS_WIDTH + (withHeights ? GRIDS_GAP + HEIGHTS_WIDTH : 0);
-  const x = Math.floor((SCREEN_WIDTH - width) / 2);
+export function gridBoxes(layout: Layout, withHeights: boolean): { levels: Rect; heights: Rect | null } {
+  const { y, height, gap } = layout.grids;
+  const levels = withHeights ? layout.both.levels : layout.levels.width;
+  const heights = layout.both.heights;
+  const x = Math.floor((layout.width - (withHeights ? levels + gap + heights : levels)) / 2);
   return {
-    levels: { ...GRID_BOX, x, width: LEVELS_WIDTH },
-    heights: withHeights ? { ...GRID_BOX, x: x + LEVELS_WIDTH + GRIDS_GAP, width: HEIGHTS_WIDTH } : null,
+    levels: { x, y, width: levels, height },
+    heights: withHeights ? { x: x + levels + gap, y, width: heights, height } : null,
   };
 }
 
 /** Where a number stands in a grid of `columns` in a window. Neighbours share the line between them. */
-export function gridCell(box: Rect, columns: number, at: number): Rect {
-  const across = GRID_CELL.width - 1;
-  const down = GRID_CELL.height - 1;
+export function gridCell(box: Rect, columns: number, at: number, cellWidth: number): Rect {
+  const across = cellWidth - 1;
+  const down = GRID_CELL_HEIGHT - 1;
   return {
     x: box.x + Math.floor((box.width - (columns * across + 1)) / 2) + (at % columns) * across,
     y: box.y + 20 + Math.floor(at / columns) * down,
-    ...GRID_CELL,
+    width: cellWidth,
+    height: GRID_CELL_HEIGHT,
   };
 }
 
-/** The rocket's pad stands here, under this many stars. */
-const PAD_Y = SCREEN_HEIGHT - BAR_HEIGHT - 24;
+/** A rocket goes up under this many stars. */
 const STARS = 46;
 
 /** A puff of smoke is seen for this long, and there is a new one this often, until the rocket is well away. */
@@ -162,9 +138,6 @@ export function smokePuffs(
   return puffs;
 }
 
-/** The window over a finished game: its count, and then its results. */
-const RESULTS_BOX = { x: 28, y: 22, width: SCREEN_WIDTH - 56, height: 164 };
-
 /** What the results say of a game. One with an end to reach says how high it began, and how it went. */
 export function resultStats(
   game: Pick<Game, 'rules' | 'won' | 'score' | 'level' | 'height' | 'linesShown'>,
@@ -178,6 +151,8 @@ export function resultStats(
   const height = ['HEIGHT', String(game.height)] as const;
   return game.won ? [score, level, height] : [level, height, lines];
 }
+
+const PREVIEW_SLOT = 18;
 
 /** A menu's settings stand in a column this far in from their labels. */
 const MENU_VALUE_X = 36;
@@ -229,13 +204,6 @@ export function holdShakeOffset(elapsedMs: number): number {
     return 0;
   }
   return HOLD_SHAKE[Math.floor(elapsedMs / HOLD_SHAKE_STEP_MS)] ?? 0;
-}
-
-interface Rect {
-  readonly x: number;
-  readonly y: number;
-  readonly width: number;
-  readonly height: number;
 }
 
 export interface Callout {
@@ -300,6 +268,8 @@ const TITLE_TEXT: TextStyle = { color: TITLE_FILL, outline: TITLE_RIM, depth: { 
 export class SceneRenderer {
   private readonly ctx: CanvasRenderingContext2D;
   private readonly font: PixelFont;
+  /** Where everything goes. The canvas is to be this size. */
+  layout: Layout = WIDE;
   /** What there is to tap in the picture last drawn. */
   private targets: PlacedTarget[] = [];
 
@@ -344,7 +314,7 @@ export class SceneRenderer {
     }
 
     this.titleBar(state);
-    this.helpBar(helpFor(state.screen, state.nowMs, state.focused, state.playedWith));
+    this.helpBar(helpFor(state.screen, state.nowMs, state.focused, state.playedWith), state.nowMs);
   }
 
   // --- Chrome ----------------------------------------------------------------
@@ -352,26 +322,26 @@ export class SceneRenderer {
   private backdrop(white: boolean): void {
     const ctx = this.ctx;
     ctx.fillStyle = white ? CREAM_LIT : BACKDROP;
-    ctx.fillRect(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT);
+    ctx.fillRect(0, 0, this.layout.width, this.layout.height);
     if (white) {
       return;
     }
     // Two-pixel bands, the way the party screens of the handheld games are never one flat colour.
     ctx.fillStyle = BACKDROP_BAND;
-    for (let y = 2; y < SCREEN_HEIGHT; y += 4) {
-      ctx.fillRect(0, y, SCREEN_WIDTH, 2);
+    for (let y = 2; y < this.layout.height; y += 4) {
+      ctx.fillRect(0, y, this.layout.width, 2);
     }
   }
 
   private titleBar(state: SceneState): void {
     const ctx = this.ctx;
     ctx.fillStyle = BAR;
-    ctx.fillRect(0, 0, SCREEN_WIDTH, BAR_HEIGHT);
+    ctx.fillRect(0, 0, this.layout.width, BAR_HEIGHT);
     ctx.fillStyle = FRAME;
-    ctx.fillRect(0, BAR_HEIGHT, SCREEN_WIDTH, 1);
+    ctx.fillRect(0, BAR_HEIGHT, this.layout.width, 1);
     const textY = Math.floor((BAR_HEIGHT - this.font.capHeight) / 2);
     this.text('PALLET BLOCKS', 6, textY, { color: GOLD });
-    let right = SCREEN_WIDTH - 6;
+    let right = this.layout.width - 6;
     const button = state.playedWith === 'fingers' ? barButton(state.screen) : null;
     if (button) {
       const width = this.font.measure(button);
@@ -380,19 +350,24 @@ export class SceneRenderer {
       right -= width + 10;
     }
     const told = [state.playerName, state.muted ? 'SOUND OFF' : null].filter(Boolean).join('  ');
-    if (told) {
+    // Told only where there is room for it.
+    if (told && this.font.measure(told) <= right - 6 - this.font.measure('PALLET BLOCKS') - 8) {
       this.text(told, right, textY, { color: BAR_MUTED, align: 'right' });
     }
   }
 
-  private helpBar(hint: string): void {
+  private helpBar(whole: string, nowMs: number): void {
+    if (!this.layout.helpBar) {
+      return;
+    }
+    const hint = hintShown(whole, nowMs, (text) => this.font.measure(text) <= this.layout.width - 6);
     const ctx = this.ctx;
-    const top = SCREEN_HEIGHT - BAR_HEIGHT;
+    const top = this.layout.height - BAR_HEIGHT;
     ctx.fillStyle = FRAME;
-    ctx.fillRect(0, top - 1, SCREEN_WIDTH, 1);
+    ctx.fillRect(0, top - 1, this.layout.width, 1);
     ctx.fillStyle = BAR;
-    ctx.fillRect(0, top, SCREEN_WIDTH, BAR_HEIGHT);
-    this.text(hint, SCREEN_WIDTH / 2, top + Math.floor((BAR_HEIGHT - this.font.capHeight) / 2), {
+    ctx.fillRect(0, top, this.layout.width, BAR_HEIGHT);
+    this.text(hint, this.layout.width / 2, top + Math.floor((BAR_HEIGHT - this.font.capHeight) / 2), {
       color: BAR_TEXT,
       align: 'center',
     });
@@ -405,43 +380,97 @@ export class SceneRenderer {
     if (!game) {
       return;
     }
-    this.window(HOLD_BOX);
-    this.heading('HOLD', HOLD_BOX);
+    const { hold, next, preview, panels } = this.layout;
+    this.sideWindow('HOLD', hold, state.white);
     const shown = piecesShown(state.screen);
     if (game.held && shown) {
       const shake =
         state.holdRefusedAtMs === null ? 0 : holdShakeOffset(state.effectsMs - state.holdRefusedAtMs);
-      this.previewPiece(game.held, HOLD_BOX.x + shake, HOLD_BOX.y + 18, HOLD_BOX.width, 18, !game.canHold);
+      this.previewPiece(game.held, { ...hold, x: hold.x + shake }, 0, !game.canHold);
     }
-
-    this.stats(game, state);
-    this.callout(state, game);
-
-    this.window(NEXT_BOX);
-    this.heading('NEXT', NEXT_BOX);
+    this.sideWindow('NEXT', next, state.white);
     if (shown) {
-      game.preview.forEach((kind, i) => {
-        this.previewPiece(kind, NEXT_BOX.x, NEXT_BOX.y + 18 + i * 21, NEXT_BOX.width, 18, false);
-      });
+      game.preview.forEach((kind, i) => this.previewPiece(kind, next, i * preview.step, false));
     }
 
-    this.window(BEST_BOX);
-    this.heading(state.tableTitle === 'LEADERBOARD' ? 'TOP SCORE' : 'BEST', BEST_BOX);
-    this.text(
-      formatScore(bestShown(state.screen, state.best, game.scoreCounts ? game.score : 0)),
-      BEST_BOX.x + BEST_BOX.width - 6,
-      BEST_BOX.y + 21,
-      {
+    const best = formatScore(bestShown(state.screen, state.best, game.scoreCounts ? game.score : 0));
+    if (panels) {
+      this.stats(game, state, panels.stats);
+      this.callout(state, game, panels.callout);
+      this.window(panels.best);
+      this.heading(state.tableTitle === 'LEADERBOARD' ? 'TOP SCORE' : 'BEST', panels.best);
+      this.text(best, panels.best.x + panels.best.width - 6, panels.best.y + 21, {
         color: INK,
         align: 'right',
-      },
-    );
+      });
+    } else {
+      this.numbers(game, state, best);
+    }
 
     this.well(state, game);
   }
 
-  private stats(game: Game, state: SceneState): void {
-    const box = STATS_BOX;
+  /** HOLD's window or NEXT's. One too narrow for its name has it over the top. */
+  private sideWindow(label: string, box: Rect, white: boolean): void {
+    this.window(box);
+    if (this.layout.panels) {
+      this.heading(label, box);
+    } else {
+      const { x, y } = sideNameAt(box);
+      this.text(label, x, y, { color: white ? INK : BAR_MUTED, align: 'center' });
+    }
+  }
+
+  /**
+   * Along the top, where there is no room at the sides: the lines, the score
+   * and the level, and under the score the best one, or what the last rows
+   * were worth.
+   */
+  private numbers(game: Game, state: SceneState, best: string): void {
+    const y = this.layout.numbersY;
+    const below = y + this.font.capHeight + 4;
+    const centre = this.layout.width / 2;
+    const left = 5;
+    const right = this.layout.width - 5;
+    // On the white of a flash it is all in ink.
+    const bright = state.white ? INK : CREAM_LIT;
+    const soft = state.white ? INK : BAR_MUTED;
+    const next = game.rules.nextLevelAt(game.startLevel, game.lines);
+    const lines = String(game.linesShown);
+    this.text('LINES', left, y, { color: soft });
+    this.text(lines, left, below, { color: bright });
+    if (next !== null) {
+      this.text(`/${next}`, left + this.font.measure(lines) + 1, below, { color: soft });
+    }
+    const levelLit = this.levelLit(state);
+    this.text('LEVEL', right, y, { color: levelLit ? GOLD : soft, align: 'right' });
+    this.text(String(game.level), right, below, { color: levelLit ? GOLD : bright, align: 'right' });
+    if (game.rules.goalLines !== null) {
+      this.text('HEIGHT', centre, y, { color: soft, align: 'center' });
+      this.text(String(game.height), centre, below, { color: bright, align: 'center' });
+      return;
+    }
+    this.text(formatScore(game.score), centre, y, { color: bright, align: 'center' });
+    const callout = state.callout;
+    const fresh = callout && callout.points > 0 && state.effectsMs - callout.atMs <= CALLOUT_MS;
+    if (!fresh) {
+      this.text(best, centre, below, { color: soft, align: 'center' });
+    } else if (!isBlinkedOut(state.effectsMs - callout.atMs)) {
+      this.text(`+${formatScore(callout.points)}`, centre, below, {
+        color: state.white ? INK : GOLD,
+        align: 'center',
+      });
+    }
+  }
+
+  /** While a new level is announced its number flashes: the speed has just gone up. */
+  private levelLit(state: SceneState): boolean {
+    const banner = state.banner?.kind === 'level' ? state.banner : null;
+    const age = banner ? state.effectsMs - banner.atMs : Infinity;
+    return !!banner && age < banner.durationMs && Math.floor(age / 150) % 2 === 0;
+  }
+
+  private stats(game: Game, state: SceneState, box: Rect): void {
     this.window(box);
     const left = box.x + 6;
     const right = box.x + box.width - 6;
@@ -450,10 +479,7 @@ export class SceneRenderer {
     this.heading(height === null ? 'SCORE' : 'HEIGHT', box);
     this.text(height ?? formatScore(game.score), right, box.y + 18, { color: INK, align: 'right' });
     this.divider(box, box.y + 31);
-    // While a new level is announced its row flashes: the speed has just gone up.
-    const banner = state.banner?.kind === 'level' ? state.banner : null;
-    const sinceLevelUp = banner ? state.effectsMs - banner.atMs : Infinity;
-    const levelLit = !!banner && sinceLevelUp < banner.durationMs && Math.floor(sinceLevelUp / 150) % 2 === 0;
+    const levelLit = this.levelLit(state);
     if (levelLit) {
       this.ctx.fillStyle = GOLD_WASH;
       this.ctx.fillRect(box.x + 3, box.y + 33, box.width - 6, 12);
@@ -471,8 +497,7 @@ export class SceneRenderer {
     });
   }
 
-  private callout(state: SceneState, game: Game): void {
-    const box = CALLOUT_BOX;
+  private callout(state: SceneState, game: Game, box: Rect): void {
     const callout = state.callout;
     if (!callout || state.effectsMs - callout.atMs > CALLOUT_MS) {
       // Between callouts the panel keeps time.
@@ -510,11 +535,12 @@ export class SceneRenderer {
     const ctx = this.ctx;
     const screen = state.screen;
     const bump = state.trail && state.effectsMs - state.trail.atMs < DROP_BUMP_MS ? 1 : 0;
-    this.window({ ...WELL_FRAME, y: WELL_FRAME.y + bump });
-    const fieldY = FIELD_Y + bump;
+    const { well } = this.layout;
+    this.window({ ...well, y: well.y + bump });
+    const fieldY = this.layout.field.y + bump;
 
     ctx.fillStyle = state.white ? CREAM_LIT : WELL;
-    ctx.fillRect(FIELD_X, fieldY, FIELD_WIDTH, FIELD_HEIGHT);
+    ctx.fillRect(this.layout.field.x, fieldY, FIELD_WIDTH, FIELD_HEIGHT);
 
     if (!piecesShown(screen)) {
       return;
@@ -524,7 +550,7 @@ export class SceneRenderer {
     ctx.fillStyle = state.white ? CREAM_LIT : WELL_GRID;
     for (let x = 1; x < BOARD_WIDTH; x += 1) {
       for (let y = 1; y < VISIBLE_ROWS; y += 1) {
-        ctx.fillRect(FIELD_X + x * CELL - 1, fieldY + y * CELL - 1, 2, 2);
+        ctx.fillRect(this.layout.field.x + x * CELL - 1, fieldY + y * CELL - 1, 2, 2);
       }
     }
 
@@ -541,7 +567,7 @@ export class SceneRenderer {
         if (!cell) {
           continue;
         }
-        const px = FIELD_X + x * CELL;
+        const px = this.layout.field.x + x * CELL;
         const py = fieldY + rowOffset(y)!;
         if (clearing?.has(y) && flashed !== 'blocks') {
           if (flashed === 'solid') {
@@ -569,7 +595,7 @@ export class SceneRenderer {
         for (const [x, y] of pieceCells({ ...piece, y: ghostY })) {
           const offset = rowOffset(y);
           if (offset !== null) {
-            this.ghost(FIELD_X + x * CELL, fieldY + offset, BLOCK_TONES[piece.kind]);
+            this.ghost(this.layout.field.x + x * CELL, fieldY + offset, BLOCK_TONES[piece.kind]);
           }
         }
       }
@@ -577,11 +603,11 @@ export class SceneRenderer {
       for (const [x, y] of pieceCells(piece)) {
         const offset = rowOffset(y);
         if (offset !== null) {
-          this.block(FIELD_X + x * CELL, fieldY + offset, BLOCK_TONES[piece.kind], 'normal');
+          this.block(this.layout.field.x + x * CELL, fieldY + offset, BLOCK_TONES[piece.kind], 'normal');
           if (shade > 0) {
             ctx.fillStyle = WELL;
             ctx.globalAlpha = shade;
-            ctx.fillRect(FIELD_X + x * CELL, fieldY + offset, CELL, CELL);
+            ctx.fillRect(this.layout.field.x + x * CELL, fieldY + offset, CELL, CELL);
             ctx.globalAlpha = 1;
           }
         }
@@ -595,12 +621,24 @@ export class SceneRenderer {
     if (screen.kind === 'ready') {
       const word = screen.elapsedMs < READY_MS ? 'READY' : 'GO!';
       if (screen.elapsedMs < READY_MS + GO_MS) {
-        this.text(word, FIELD_X + FIELD_WIDTH / 2, fieldY + 56, { ...TITLE_TEXT, align: 'center', scale: 2 });
+        this.text(word, this.layout.field.x + FIELD_WIDTH / 2, fieldY + 56, {
+          ...TITLE_TEXT,
+          align: 'center',
+          scale: 2,
+        });
       }
     }
     if (screen.kind === 'toppingOut' && screen.elapsedMs > VISIBLE_ROWS * CURTAIN_ROW_MS) {
-      this.text('GAME', FIELD_X + FIELD_WIDTH / 2, fieldY + 52, { ...TITLE_TEXT, align: 'center', scale: 2 });
-      this.text('OVER', FIELD_X + FIELD_WIDTH / 2, fieldY + 76, { ...TITLE_TEXT, align: 'center', scale: 2 });
+      this.text('GAME', this.layout.field.x + FIELD_WIDTH / 2, fieldY + 52, {
+        ...TITLE_TEXT,
+        align: 'center',
+        scale: 2,
+      });
+      this.text('OVER', this.layout.field.x + FIELD_WIDTH / 2, fieldY + 76, {
+        ...TITLE_TEXT,
+        align: 'center',
+        scale: 2,
+      });
     }
   }
 
@@ -611,7 +649,7 @@ export class SceneRenderer {
       return;
     }
     const font = this.font;
-    const centre = FIELD_X + FIELD_WIDTH / 2;
+    const centre = this.layout.field.x + FIELD_WIDTH / 2;
     const small = font.capHeight;
     // Big lines are lettered at twice size when they fit inside the well with a pixel to spare.
     const scaleFor = (line: string) => (font.measure(line, 2) + 4 <= FIELD_WIDTH - 2 ? 2 : 1);
@@ -687,16 +725,22 @@ export class SceneRenderer {
       const y0 = fieldY + Math.round(fromRow * CELL);
       const y1 = fieldY + toRow * CELL;
       ctx.fillStyle = tones.dark;
-      ctx.fillRect(FIELD_X + column.x * CELL + 2, y0, CELL - 4, y1 - y0);
+      ctx.fillRect(this.layout.field.x + column.x * CELL + 2, y0, CELL - 4, y1 - y0);
       ctx.fillStyle = tones.base;
-      ctx.fillRect(FIELD_X + column.x * CELL + 3, y0, CELL - 6, y1 - y0);
+      ctx.fillRect(this.layout.field.x + column.x * CELL + 3, y0, CELL - 6, y1 - y0);
     }
   }
 
   // --- Pieces ----------------------------------------------------------------
 
-  /** One 8x8 block: lit top-left edge, shaded bottom-right edge, a glint in the corner. */
-  private block(px: number, py: number, tones: BlockTones, mode: 'normal' | 'flash' | 'dim'): void {
+  /** One block, 8x8 in the well: lit top-left edge, shaded bottom-right edge, a glint in the corner. */
+  private block(
+    px: number,
+    py: number,
+    tones: BlockTones,
+    mode: 'normal' | 'flash' | 'dim',
+    size: number = CELL,
+  ): void {
     const ctx = this.ctx;
     if (mode === 'flash') {
       ctx.fillStyle = CREAM_LIT;
@@ -705,16 +749,18 @@ export class SceneRenderer {
     }
     const t = mode === 'dim' ? BLOCK_TONES.G : tones;
     ctx.fillStyle = t.base;
-    ctx.fillRect(px, py, CELL, CELL);
+    ctx.fillRect(px, py, size, size);
     ctx.fillStyle = t.light;
-    ctx.fillRect(px, py, CELL - 1, 1);
-    ctx.fillRect(px, py + 1, 1, CELL - 2);
+    ctx.fillRect(px, py, size - 1, 1);
+    ctx.fillRect(px, py + 1, 1, size - 2);
     ctx.fillStyle = t.dark;
-    ctx.fillRect(px, py + CELL - 1, CELL, 1);
-    ctx.fillRect(px + CELL - 1, py, 1, CELL - 1);
-    ctx.fillStyle = CREAM_LIT;
-    ctx.fillRect(px + 1, py + 1, 2, 1);
-    ctx.fillRect(px + 1, py + 2, 1, 1);
+    ctx.fillRect(px, py + size - 1, size, 1);
+    ctx.fillRect(px + size - 1, py, 1, size - 1);
+    if (size === CELL) {
+      ctx.fillStyle = CREAM_LIT;
+      ctx.fillRect(px + 1, py + 1, 2, 1);
+      ctx.fillRect(px + 1, py + 2, 1, 1);
+    }
   }
 
   /** Where the piece will land: its outline, in its own colour. */
@@ -731,38 +777,31 @@ export class SceneRenderer {
     ctx.fillRect(px + 2, py + 2, CELL - 4, CELL - 4);
   }
 
-  /** A piece centred in a slot of a side window, as it looks when it spawns. */
-  private previewPiece(
-    kind: PieceKind,
-    x: number,
-    y: number,
-    width: number,
-    height: number,
-    dim: boolean,
-  ): void {
+  /** A piece centred in a slot of a side window, `down` from its first, as it looks when it spawns. */
+  private previewPiece(kind: PieceKind, box: Rect, down: number, dim: boolean): void {
+    const { cell, step, top: inset } = this.layout.preview;
+    const slot = Math.min(step, PREVIEW_SLOT);
     const cells = shapeOf(kind, 0);
     const xs = cells.map(([cx]) => cx);
     const ys = cells.map(([, cy]) => cy);
     const minX = Math.min(...xs);
     const minY = Math.min(...ys);
-    const w = (Math.max(...xs) - minX + 1) * CELL;
-    const h = (Math.max(...ys) - minY + 1) * CELL;
-    const left = x + Math.floor((width - w) / 2);
-    const top = y + Math.floor((height - h) / 2);
+    const w = (Math.max(...xs) - minX + 1) * cell;
+    const h = (Math.max(...ys) - minY + 1) * cell;
+    const left = box.x + Math.floor((box.width - w) / 2);
+    const top = box.y + inset + down + Math.floor((slot - h) / 2);
     for (const [cx, cy] of cells) {
-      this.block(
-        left + (cx - minX) * CELL,
-        top + (cy - minY) * CELL,
-        BLOCK_TONES[kind],
-        dim ? 'dim' : 'normal',
-      );
+      const x = left + (cx - minX) * cell;
+      const y = top + (cy - minY) * cell;
+      this.block(x, y, BLOCK_TONES[kind], dim ? 'dim' : 'normal', cell);
     }
   }
 
   // --- Menus and windows -----------------------------------------------------
 
   private pauseMenu(cursor: number): void {
-    const box = { x: FIELD_X + 6, y: 70, width: FIELD_WIDTH - 12, height: 62 };
+    const { field } = this.layout;
+    const box = { x: field.x + 6, y: field.y + 46, width: FIELD_WIDTH - 12, height: 62 };
     this.window(box);
     this.text('PAUSED', box.x + box.width / 2, box.y + 6, { color: RED, align: 'center' });
     this.divider(box, box.y + 19);
@@ -781,10 +820,11 @@ export class SceneRenderer {
     // For fingers it has its two buttons under a line, as the results do.
     const pad = state.playedWith === 'pad';
     const fingers = state.playedWith === 'fingers';
+    const place = this.layout.name;
     const box = {
-      x: 40,
-      y: pad ? 53 : fingers ? 44 : 54,
-      width: SCREEN_WIDTH - 80,
+      x: place.x,
+      y: pad ? place.y - 1 : fingers ? place.fingersY : place.y,
+      width: place.width,
       height: pad ? 86 : fingers ? 104 : 84,
     };
     this.shade();
@@ -850,16 +890,21 @@ export class SceneRenderer {
   private rocketShow(size: RocketSize, elapsedMs: number): void {
     const ctx = this.ctx;
     ctx.fillStyle = WELL;
-    ctx.fillRect(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT);
+    ctx.fillRect(0, 0, this.layout.width, this.layout.height);
     for (let i = 0; i < STARS; i += 1) {
       ctx.fillStyle = i % 4 === 0 ? CREAM_LIT : BAR_MUTED;
-      ctx.fillRect((i * 97 + 13) % SCREEN_WIDTH, BAR_HEIGHT + 4 + ((i * 53) % (PAD_Y - 50)), 1, 1);
+      ctx.fillRect(
+        (i * 97 + 13) % this.layout.width,
+        BAR_HEIGHT + 4 + ((i * 53) % (this.layout.groundY - 50)),
+        1,
+        1,
+      );
     }
 
     const picture = ROCKETS[size];
     const width = picture[0]!.length;
-    const left = Math.floor((SCREEN_WIDTH - width) / 2);
-    const top = PAD_Y - picture.length - climbAt(elapsedMs);
+    const left = Math.floor((this.layout.width - width) / 2);
+    const top = this.layout.groundY - picture.length - climbAt(elapsedMs);
     this.launchTower(left - 13, picture.length + 5);
 
     if (elapsedMs >= ENGINE_MS) {
@@ -891,15 +936,20 @@ export class SceneRenderer {
 
     // The ground is in front of the flame, and the smoke in front of it all.
     ctx.fillStyle = BLOCK_TONES.G.base;
-    ctx.fillRect(SCREEN_WIDTH / 2 - 34, PAD_Y, 68, 4);
+    ctx.fillRect(this.layout.width / 2 - 34, this.layout.groundY, 68, 4);
     ctx.fillStyle = BLOCK_TONES.G.dark;
-    ctx.fillRect(SCREEN_WIDTH / 2 - 34, PAD_Y + 4, 68, 3);
+    ctx.fillRect(this.layout.width / 2 - 34, this.layout.groundY + 4, 68, 3);
     ctx.fillStyle = BACKDROP_BAND;
-    ctx.fillRect(0, PAD_Y + 7, SCREEN_WIDTH, SCREEN_HEIGHT - PAD_Y - 7);
+    ctx.fillRect(0, this.layout.groundY + 7, this.layout.width, this.layout.height - this.layout.groundY - 7);
     ctx.fillStyle = BACKDROP;
-    ctx.fillRect(0, PAD_Y + 9, SCREEN_WIDTH, SCREEN_HEIGHT - PAD_Y - 9);
+    ctx.fillRect(0, this.layout.groundY + 9, this.layout.width, this.layout.height - this.layout.groundY - 9);
     for (const { x, y, radius, tone } of smokePuffs(elapsedMs)) {
-      this.disc(SCREEN_WIDTH / 2 + x, PAD_Y + 3 + y, radius, [CREAM_DIM, CREAM, CREAM_LIT][tone]!);
+      this.disc(
+        this.layout.width / 2 + x,
+        this.layout.groundY + 3 + y,
+        radius,
+        [CREAM_DIM, CREAM, CREAM_LIT][tone]!,
+      );
     }
   }
 
@@ -907,13 +957,13 @@ export class SceneRenderer {
   private launchTower(x: number, height: number): void {
     const ctx = this.ctx;
     ctx.fillStyle = BLOCK_TONES.G.dark;
-    ctx.fillRect(x, PAD_Y - height, 1, height);
-    ctx.fillRect(x + 8, PAD_Y - height, 1, height);
+    ctx.fillRect(x, this.layout.groundY - height, 1, height);
+    ctx.fillRect(x + 8, this.layout.groundY - height, 1, height);
     for (let y = 0; y < height; y += 1) {
       const across = y % 16;
-      ctx.fillRect(x + (across < 8 ? across : 16 - across), PAD_Y - 1 - y, 1, 1);
+      ctx.fillRect(x + (across < 8 ? across : 16 - across), this.layout.groundY - 1 - y, 1, 1);
     }
-    ctx.fillRect(x, PAD_Y - height, 13, 1);
+    ctx.fillRect(x, this.layout.groundY - height, 13, 1);
   }
 
   private disc(x: number, y: number, radius: number, colour: string): void {
@@ -931,28 +981,38 @@ export class SceneRenderer {
       return;
     }
     this.shade();
-    this.window(RESULTS_BOX);
-    const box = RESULTS_BOX;
+    const box = this.layout.tally;
+    this.window(box);
     this.text('CLEAR!', box.x + box.width / 2, box.y + 6, { ...TITLE_TEXT, align: 'center', scale: 2 });
 
-    const right = box.x + box.width - 24;
+    // With no room for how many of each beside its name, that goes under it.
+    const narrow = this.layout.panels === null;
+    const margin = narrow ? 12 : 24;
+    const left = box.x + margin;
+    const right = box.x + box.width - margin;
     const { rows, total } = tallyAt(game, elapsedMs);
     rows.forEach((row, i) => {
-      const y = box.y + 38 + i * 17;
-      this.text(row.label, box.x + 24, y, { color: INK_SOFT });
+      const y = box.y + (narrow ? 29 + i * 23 : 38 + i * 17);
+      this.text(row.label, left, y, { color: INK_SOFT });
       if (row.count !== null && row.each !== null) {
-        this.text(`${row.count} x ${formatScore(row.each)}`, box.x + 128, y, { color: INK, align: 'right' });
+        const sum = `${row.count} x ${formatScore(row.each)}`;
+        if (narrow) {
+          this.text(sum, left, y + 10, { color: INK });
+        } else {
+          this.text(sum, box.x + 128, y, { color: INK, align: 'right' });
+        }
       }
       this.text(formatScore(row.points), right, y, { color: INK, align: 'right' });
     });
-    this.divider(box, box.y + box.height - 35);
-    this.text('SCORE', box.x + 24, box.y + box.height - 25, { color: RED });
-    this.text(formatScore(total), right, box.y + box.height - 25, { color: INK, align: 'right' });
+    const foot = box.y + box.height - (narrow ? 15 : 25);
+    this.divider(box, foot - (narrow ? 6 : 10));
+    this.text('SCORE', left, foot, { color: RED });
+    this.text(formatScore(total), right, foot, { color: INK, align: 'right' });
   }
 
   private results(state: SceneState, cursor: number): void {
     const game = state.game;
-    const box = RESULTS_BOX;
+    const box = this.layout.results;
     this.shade();
     this.window(box);
     const centre = box.x + box.width / 2;
@@ -986,14 +1046,17 @@ export class SceneRenderer {
         this.ctx.fillRect(box.x + 4, y - 2, box.width - 8, 11);
       }
       this.text(`${rank}`, left + 8, y, { color: INK_SOFT, align: 'right' });
-      this.text(entry.name, left + 16, y, { color: INK });
-      this.text(formatScore(entry.score), right, y, { color: INK, align: 'right' });
+      const score = formatScore(entry.score);
+      const nameWidth = right - this.font.measure(score) - NAME_SCORE_GAP - (left + 16);
+      this.text(this.fitted(entry.name, nameWidth), left + 16, y, { color: INK });
+      this.text(score, right, y, { color: INK, align: 'right' });
     });
 
     this.divider(box, box.y + box.height - 21);
     const itemY = box.y + box.height - 15;
     RESULT_ITEMS.forEach((item, i) => {
-      const x = i === 0 ? box.x + 24 : box.x + box.width - 70;
+      const inset = this.layout.panels ? [24, 70] : [15, 38];
+      const x = i === 0 ? box.x + inset[0]! : box.x + box.width - inset[1]!;
       this.text(item, x, itemY, { color: INK });
       const width = this.font.measure(item);
       this.targets.push({
@@ -1012,44 +1075,36 @@ export class SceneRenderer {
   private titleScreen(state: SceneState): void {
     this.fallingDecor(state.nowMs);
 
-    const centre = SCREEN_WIDTH / 2;
-    this.text('PALLET', centre, 26, { ...TITLE_TEXT, align: 'center', scale: 3 });
-    this.text('BLOCKS', centre, 56, { ...TITLE_TEXT, align: 'center', scale: 3 });
+    const centre = this.layout.width / 2;
+    const { title } = this.layout;
+    const { menu: menuBox, table: tableBox } = titleBoxes(this.layout, state.titleItems.length);
+    this.text('PALLET', centre, title.y, { ...TITLE_TEXT, align: 'center', scale: 3 });
+    this.text('BLOCKS', centre, title.y + title.step, { ...TITLE_TEXT, align: 'center', scale: 3 });
 
-    const tableBox = { x: 125, y: 94, width: 110, height: 92 };
-    const menuHeight = 14 + state.titleItems.length * 13;
-    const menuBox = {
-      x: 17,
-      y: tableBox.y + Math.floor((tableBox.height - menuHeight) / 2),
-      width: 102,
-      height: menuHeight,
-    };
     this.window(menuBox);
     const cursor = state.screen.kind === 'title' ? state.screen.cursor : 0;
     this.menu(state.titleItems, cursor, menuBox.x + 12, menuBox.y + 8, 13);
 
     this.window(tableBox);
     this.heading(state.tableTitle, tableBox);
-    const rows = tableRows(state.table, -1, TITLE_ROWS);
+    const rows = tableRows(state.table, -1, Math.min(TITLE_ROWS, Math.floor((tableBox.height - 19) / 12)));
     if (rows.length === 0) {
-      this.text('NO SCORES YET', tableBox.x + tableBox.width / 2, tableBox.y + 40, {
-        color: INK_SOFT,
-        align: 'center',
-      });
+      this.text(
+        'NO SCORES YET',
+        tableBox.x + tableBox.width / 2,
+        tableBox.y + Math.floor((tableBox.height - 12) / 2),
+        {
+          color: INK_SOFT,
+          align: 'center',
+        },
+      );
     }
     rows.forEach(({ entry, rank }, i) => {
       const y = tableBox.y + 19 + i * 12;
       const score = formatScore(entry.score);
       const columns = titleRowColumns(tableBox, this.font.measure(score));
       this.text(`${rank}`, columns.rankRight, y, { color: INK_SOFT, align: 'right' });
-      this.text(
-        fitName(entry.name, columns.nameWidth, (text) => this.font.measure(text)),
-        columns.nameX,
-        y,
-        {
-          color: INK,
-        },
-      );
+      this.text(this.fitted(entry.name, columns.nameWidth), columns.nameX, y, { color: INK });
       this.text(score, columns.scoreRight, y, { color: INK, align: 'right' });
     });
   }
@@ -1057,28 +1112,40 @@ export class SceneRenderer {
   /** The levels, in two rows of five, and the heights in two of three, over the best scores of what is chosen. */
   private levelsScreen(state: SceneState, screen: Extract<Screen, { kind: 'levels' }>): void {
     this.fallingDecor(state.nowMs);
-    const centre = SCREEN_WIDTH / 2;
-    this.text(screen.type, centre, 24, { ...TITLE_TEXT, align: 'center', scale: 2 });
+    const centre = this.layout.width / 2;
+    this.text(screen.type, centre, this.layout.grids.titleY, { ...TITLE_TEXT, align: 'center', scale: 2 });
 
     const blinkOn = Math.floor(state.nowMs / 300) % 2 === 0;
-    const { levels, heights } = gridBoxes(screen.height !== null);
-    this.grid('level', levels, GRID_COLUMNS, GRID_LEVELS, screen.level, screen.on !== 'level' || blinkOn);
+    const { levels, heights } = gridBoxes(this.layout, screen.height !== null);
+    const { cell } = heights ? this.layout.both : this.layout.levels;
+    this.grid(
+      'level',
+      levels,
+      GRID_COLUMNS,
+      GRID_LEVELS,
+      screen.level,
+      screen.on !== 'level' || blinkOn,
+      cell,
+    );
     if (heights && screen.height !== null) {
       const lit = screen.on !== 'height' || blinkOn;
-      this.grid('height', heights, HEIGHT_COLUMNS, GRID_HEIGHTS, screen.height, lit);
+      this.grid('height', heights, HEIGHT_COLUMNS, GRID_HEIGHTS, screen.height, lit, cell);
     }
 
-    this.window(TOP_BOX);
-    this.heading('TOP SCORES', TOP_BOX);
+    const { top } = this.layout;
+    this.window(top);
+    this.heading('TOP SCORES', top);
     const rows = tableRows(state.table, -1, TOP_SIZE);
     if (rows.length === 0) {
-      this.text('NO SCORES YET', centre, TOP_BOX.y + 31, { color: INK_SOFT, align: 'center' });
+      this.text('NO SCORES YET', centre, top.y + 31, { color: INK_SOFT, align: 'center' });
     }
     rows.forEach(({ entry, rank }, i) => {
-      const y = TOP_BOX.y + 19 + i * 12;
-      this.text(`${rank}`, TOP_BOX.x + 16, y, { color: INK_SOFT, align: 'right' });
-      this.text(entry.name, TOP_BOX.x + 22, y, { color: INK });
-      this.text(formatScore(entry.score), TOP_BOX.x + TOP_BOX.width - 8, y, { color: INK, align: 'right' });
+      const y = top.y + 19 + i * 12;
+      this.text(`${rank}`, top.x + 16, y, { color: INK_SOFT, align: 'right' });
+      const score = formatScore(entry.score);
+      const nameWidth = top.width - 30 - this.font.measure(score) - NAME_SCORE_GAP;
+      this.text(this.fitted(entry.name, nameWidth), top.x + 22, y, { color: INK });
+      this.text(score, top.x + top.width - 8, y, { color: INK, align: 'right' });
     });
   }
 
@@ -1090,12 +1157,13 @@ export class SceneRenderer {
     count: number,
     chosen: number,
     lit: boolean,
+    cellWidth: number,
   ): void {
     this.window(box);
     this.heading(on.toUpperCase(), box);
     const ctx = this.ctx;
     for (let at = 0; at < count; at += 1) {
-      const cell = gridCell(box, columns, at);
+      const cell = gridCell(box, columns, at, cellWidth);
       this.targets.push({ target: { kind: 'grid', on, at }, ...cell });
       ctx.fillStyle = FRAME;
       ctx.fillRect(cell.x, cell.y, cell.width, cell.height);
@@ -1111,9 +1179,9 @@ export class SceneRenderer {
   /** Pieces drifting down behind the title, in the backdrop's own blues. */
   private fallingDecor(nowMs: number): void {
     const kinds: PieceKind[] = ['T', 'I', 'S', 'L', 'O', 'Z', 'J', 'T'];
-    const span = SCREEN_HEIGHT + 48;
+    const span = this.layout.height + 48;
     kinds.forEach((kind, i) => {
-      const x = 4 + ((i * 37) % (SCREEN_WIDTH - 32));
+      const x = 4 + ((i * 37) % (this.layout.width - 32));
       const speed = 0.012 + (i % 3) * 0.004;
       const y = Math.floor(((nowMs * speed + i * 61) % span) - 32);
       const rotation = (i % 4) as 0 | 1 | 2 | 3;
@@ -1182,7 +1250,13 @@ export class SceneRenderer {
   /** Darkens everything drawn so far, for a window that sits over the game. */
   private shade(): void {
     this.ctx.fillStyle = 'rgba(11, 18, 32, 0.6)';
-    this.ctx.fillRect(0, BAR_HEIGHT + 1, SCREEN_WIDTH, SCREEN_HEIGHT - BAR_HEIGHT * 2 - 2);
+    const { width, height, helpBar } = this.layout;
+    const bars = helpBar ? 2 : 1;
+    this.ctx.fillRect(0, BAR_HEIGHT + 1, width, height - (BAR_HEIGHT + 1) * bars);
+  }
+
+  private fitted(name: string, width: number): string {
+    return fitName(name, width, (text) => this.font.measure(text));
   }
 
   private text(text: string, x: number, y: number, style: TextStyle): void {
@@ -1228,6 +1302,8 @@ const FINGERS_TITLE_HINTS = [
   'SWIPE UP TO HOLD',
 ] as const;
 const TITLE_HINT_MS = 2600;
+/** Two pages of a title hint are seen before the next one comes. */
+const HINT_PAGE_MS = TITLE_HINT_MS / 2;
 export const FOCUS_HINT = 'CLICK HERE TO PLAY';
 export const TOUCH_FOCUS_HINT = 'TAP HERE TO PLAY';
 
@@ -1416,6 +1492,26 @@ function fingersHelpFor(screen: Screen, nowMs: number): string {
     case 'nameEntry':
       return 'TAP THE BOX TO TYPE';
   }
+}
+
+/** What a help bar says is in parts, three spaces apart. */
+const HINT_GAP = /\s{2,}/;
+
+/** The help, or as much of it at a time as fits, a part or more to a page, each page in its turn. */
+export function hintShown(hint: string, nowMs: number, fits: (text: string) => boolean): string {
+  if (fits(hint)) {
+    return hint;
+  }
+  const pages: string[] = [];
+  for (const part of hint.split(HINT_GAP)) {
+    const longer = `${pages.at(-1)}   ${part}`;
+    if (pages.length > 0 && fits(longer)) {
+      pages[pages.length - 1] = longer;
+    } else {
+      pages.push(part);
+    }
+  }
+  return pages[Math.floor(nowMs / HINT_PAGE_MS) % pages.length]!;
 }
 
 /** The button in the title bar for a player with only fingers, who has no key to pause or go back with. */

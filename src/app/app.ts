@@ -9,9 +9,6 @@ import { RULES, type GameType } from '../core/rules';
 import { FourRowsFlash } from '../render/fourRowsFlash';
 import { loadGameFont, PixelFont } from '../render/pixelFont';
 import {
-  CELL,
-  SCREEN_HEIGHT,
-  SCREEN_WIDTH,
   SceneRenderer,
   type Callout,
   type DropTrail,
@@ -19,6 +16,7 @@ import {
   type MenuItem,
   type ShownBanner,
 } from '../render/scene';
+import { CELL, chooseLayout, WIDE, type Layout } from '../render/layout';
 import { LETTERBOX } from '../render/palette';
 import type { Target } from '../render/targets';
 import { bannerForLevel, bannerForLock, describeLock, type Banner } from './callouts';
@@ -84,7 +82,6 @@ import {
 import { ROCKET_MS, rocketCues, rocketFor } from './rocket';
 import { SoundSetting } from './soundSetting';
 import { tallyAt } from './tally';
-import { fitScale } from './scale';
 
 /** What a finished game reports to its host. */
 export interface GameOverResult {
@@ -225,6 +222,8 @@ export class PalletBlocksApp {
   /** The fingers on the screen. */
   private readonly swipes = new Map<number, Swipes>();
   private nameField: NameField | null = null;
+  /** The handheld's shape, or a phone's: whichever is drawn bigger in the space there is. */
+  private layout: Layout = WIDE;
 
   private callout: Callout | null = null;
   private banner: ShownBanner | null = null;
@@ -289,8 +288,8 @@ export class PalletBlocksApp {
     root.appendChild(this.display);
 
     this.buffer = document.createElement('canvas');
-    this.buffer.width = SCREEN_WIDTH;
-    this.buffer.height = SCREEN_HEIGHT;
+    this.buffer.width = this.layout.width;
+    this.buffer.height = this.layout.height;
     this.bufferCtx = this.buffer.getContext('2d')!;
 
     root.addEventListener('keydown', this.onKeyDown);
@@ -325,6 +324,7 @@ export class PalletBlocksApp {
         return;
       }
       this.renderer = new SceneRenderer(this.bufferCtx, new PixelFont());
+      this.renderer.layout = this.layout;
       this.frame = requestAnimationFrame(this.tick);
     });
   }
@@ -1071,7 +1071,7 @@ export class PalletBlocksApp {
     }
     const canvas = this.display.getBoundingClientRect();
     const root = this.root.getBoundingClientRect();
-    const scale = canvas.width / SCREEN_WIDTH;
+    const scale = canvas.width / this.layout.width;
     this.nameField.place({
       x: canvas.left - root.left + place.x * scale,
       y: canvas.top - root.top + place.y * scale,
@@ -1303,7 +1303,7 @@ export class PalletBlocksApp {
       return;
     }
     this.fingers = true;
-    const square = (this.display.getBoundingClientRect().width / SCREEN_WIDTH) * CELL;
+    const square = (this.display.getBoundingClientRect().width / this.layout.width) * CELL;
     const swipes = new Swipes(slideFor(square), (gesture) => this.onGesture(gesture));
     this.swipes.set(event.pointerId, swipes);
     swipes.start(event.clientX, event.clientY, event.timeStamp);
@@ -1337,15 +1337,15 @@ export class PalletBlocksApp {
     }
     if (gesture.type === 'tap') {
       const box = this.display.getBoundingClientRect();
-      const x = ((gesture.x - box.left) / box.width) * SCREEN_WIDTH;
-      const y = ((gesture.y - box.top) / box.height) * SCREEN_HEIGHT;
+      const x = ((gesture.x - box.left) / box.width) * this.layout.width;
+      const y = ((gesture.y - box.top) / box.height) * this.layout.height;
       const target = this.renderer?.targetAt(x, y) ?? null;
       if (!this.isLive()) {
         this.onTap(target);
       } else if (target?.kind === 'back') {
         this.pause();
       } else {
-        this.pressInGame(x < SCREEN_WIDTH / 2 ? 'rotateCCW' : 'rotateCW');
+        this.pressInGame(x < this.layout.width / 2 ? 'rotateCCW' : 'rotateCW');
       }
       return;
     }
@@ -1444,9 +1444,17 @@ export class PalletBlocksApp {
     const dpr = window.devicePixelRatio || 1;
     const width = this.root.clientWidth;
     const height = this.root.clientHeight;
-    const scale = fitScale(width * dpr, height > 0 ? height * dpr : Infinity, SCREEN_WIDTH, SCREEN_HEIGHT);
-    const deviceWidth = Math.round(SCREEN_WIDTH * scale);
-    const deviceHeight = Math.round(SCREEN_HEIGHT * scale);
+    const { layout, scale } = chooseLayout(width * dpr, height > 0 ? height * dpr : Infinity);
+    this.layout = layout;
+    if (this.renderer) {
+      this.renderer.layout = layout;
+    }
+    if (this.buffer.width !== layout.width || this.buffer.height !== layout.height) {
+      this.buffer.width = layout.width;
+      this.buffer.height = layout.height;
+    }
+    const deviceWidth = Math.round(layout.width * scale);
+    const deviceHeight = Math.round(layout.height * scale);
     if (this.display.width !== deviceWidth || this.display.height !== deviceHeight) {
       this.display.width = deviceWidth;
       this.display.height = deviceHeight;

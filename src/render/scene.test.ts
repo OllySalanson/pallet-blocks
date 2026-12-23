@@ -2,6 +2,7 @@ import { LIFT_OFF_MS, ROCKET_MS, SMOKE_MS } from '../app/rocket';
 import { A_TYPE, B_TYPE } from '../core/rules';
 import { describe, expect, it } from 'vitest';
 import { BUFFER_ROWS, VISIBLE_ROWS } from '../core/board';
+import { tallLayout, WIDE } from './layout';
 import {
   barButton,
   bestShown,
@@ -10,6 +11,7 @@ import {
   formatScore,
   formatTime,
   helpFor,
+  hintShown,
   holdShakeOffset,
   lockShade,
   NAME_FIELD_WIDTH,
@@ -352,21 +354,52 @@ describe("A-TYPE's full rows", () => {
 
 describe('the grids of levels and heights', () => {
   it('stand the levels in two rows of five, 0 to 4 over 5 to 9', () => {
-    const { levels } = gridBoxes(false);
-    const cells = Array.from({ length: 10 }, (_, level) => gridCell(levels, 5, level));
+    const { levels } = gridBoxes(WIDE, false);
+    const cells = Array.from({ length: 10 }, (_, level) => gridCell(levels, 5, level, WIDE.levels.cell));
     expect(new Set(cells.slice(0, 5).map(({ y }) => y)).size).toBe(1);
     expect(cells.slice(5).map(({ x }) => x)).toEqual(cells.slice(0, 5).map(({ x }) => x));
     expect(cells[5]!.y).toBeGreaterThan(cells[0]!.y);
     expect(cells[1]!.x).toBe(cells[0]!.x + cells[0]!.width - 1);
   });
 
-  it('are centred on the screen, one or both, and do not touch', () => {
-    const alone = gridBoxes(false);
-    expect(alone.heights).toBeNull();
-    expect(alone.levels.x * 2 + alone.levels.width).toBe(256);
-    const { levels, heights } = gridBoxes(true);
-    expect(levels.x).toBe(256 - (heights!.x + heights!.width));
-    expect(heights!.x).toBeGreaterThan(levels.x + levels.width + 2);
+  it.each([WIDE, tallLayout(134, 218), tallLayout(146, 249)])(
+    'are centred on a screen $width wide, one or both, hold their numbers and do not touch',
+    (layout) => {
+      const alone = gridBoxes(layout, false);
+      expect(alone.heights).toBeNull();
+      expect(alone.levels.x * 2 + alone.levels.width).toBe(layout.width);
+      const { levels, heights } = gridBoxes(layout, true);
+      expect(Math.abs(levels.x - (layout.width - (heights!.x + heights!.width)))).toBeLessThanOrEqual(1);
+      expect(heights!.x).toBeGreaterThanOrEqual(levels.x + levels.width + 3);
+      for (const [box, columns, count, cell] of [
+        [alone.levels, 5, 10, layout.levels.cell],
+        [levels, 5, 10, layout.both.cell],
+        [heights!, 3, 6, layout.both.cell],
+      ] as const) {
+        const last = gridCell(box, columns, count - 1, cell);
+        expect(gridCell(box, columns, 0, cell).x).toBeGreaterThan(box.x);
+        expect(last.x + last.width).toBeLessThan(box.x + box.width);
+        expect(last.y + last.height).toBeLessThan(box.y + box.height);
+      }
+    },
+  );
+});
+
+describe('help that is too long for a phone', () => {
+  const fits = (text: string) => text.length <= 22;
+
+  it('is said a part or two at a time, and all of it in turn', () => {
+    const said = new Set<string>();
+    for (let nowMs = 0; nowMs < 10_000; nowMs += 100) {
+      const page = hintShown('Z X TURN  C HOLD  SPACE DROP  P PAUSE', nowMs, fits);
+      expect(fits(page)).toBe(true);
+      said.add(page);
+    }
+    expect([...said]).toEqual(['Z X TURN   C HOLD', 'SPACE DROP   P PAUSE']);
+  });
+
+  it('is left alone where it fits', () => {
+    expect(hintShown('TAP TURN   FLICK DROP', 5000, fits)).toBe('TAP TURN   FLICK DROP');
   });
 });
 
