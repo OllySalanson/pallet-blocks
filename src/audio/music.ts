@@ -44,6 +44,8 @@ export class Music {
 
   private tune: Tune | null = null;
   private steps: readonly (readonly PlayedNote[])[] = [];
+  /** Played once through and not round again. */
+  private once = false;
   private paused = false;
   private inDanger = false;
   /** The next step to book, and when it sounds; null until the clock is known. */
@@ -63,10 +65,11 @@ export class Music {
     return this.tune;
   }
 
-  /** Plays a tune from its beginning, at its own speed. */
-  play(tune: Tune): void {
+  /** Plays a tune from its beginning, at its own speed: round and round, or `once` through. */
+  play(tune: Tune, once = false): void {
     this.stop();
     this.tune = tune;
+    this.once = once;
     this.steps = layOut(tune);
   }
 
@@ -128,13 +131,16 @@ export class Music {
     const seconds = this.stepSeconds();
     // Unheard, it only keeps count, so that it can come back in on the very next note.
     const until = out ? now + LOOKAHEAD_S : now;
-    while (this.stepAt < until) {
+    while (this.stepAt < until && this.step < this.steps.length) {
       if (out) {
         for (const note of this.steps[this.step]!) {
           this.book(ctx, out, this.tune, note, this.stepAt, note.steps * seconds);
         }
       }
-      this.step = (this.step + 1) % this.steps.length;
+      this.step += 1;
+      if (!this.once) {
+        this.step %= this.steps.length;
+      }
       this.stepAt += seconds;
     }
   }

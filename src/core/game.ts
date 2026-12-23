@@ -1,5 +1,6 @@
 import { Bag } from './bag';
-import { BOARD_HEIGHT, BOARD_WIDTH, BUFFER_ROWS, VISIBLE_ROWS, Board } from './board';
+import { BOARD_HEIGHT, BOARD_WIDTH, BUFFER_ROWS, VISIBLE_ROWS, type Board } from './board';
+import { junkBoard } from './junk';
 import { BOX_SIZE, kicksFor, rotateBy, shapeOf, type PieceKind, type Rotation } from './pieces';
 import type { Random } from './random';
 import { MARATHON, type Rules } from './rules';
@@ -45,6 +46,8 @@ export type GameEvent =
   /** Part way through a stop, the rows above came down where the full ones were. */
   | { readonly type: 'comeDown' }
   | { readonly type: 'levelUp'; readonly level: number }
+  /** The rows a game is won by have gone. It is over. */
+  | { readonly type: 'won' }
   | { readonly type: 'gameOver' };
 
 export type GamePhase = 'falling' | 'clearing' | 'over';
@@ -53,6 +56,8 @@ export interface GameOptions {
   /** Which game this is. Default `MARATHON`. */
   readonly rules?: Rules;
   readonly startLevel?: number;
+  /** How much junk to start over, for a game that has it. Default 0. */
+  readonly height?: number;
   readonly random?: Random;
   /** Pieces dealt before the bag takes over. For tests and scripted scenarios. */
   readonly sequence?: readonly PieceKind[];
@@ -120,13 +125,21 @@ export class Game {
   readonly rules: Rules;
   readonly board: Board;
   readonly startLevel: number;
+  readonly height: number;
 
   phase: GamePhase = 'falling';
   piece: ActivePiece | null = null;
   held: PieceKind | null = null;
   canHold = true;
 
+  /** Whether the game was won. If so it is over. */
+  won = false;
+
   score = 0;
+  /** How much of the score came from drops. */
+  dropPoints = 0;
+  /** How many times one, two, three and four rows have gone at once. */
+  readonly clears = [0, 0, 0, 0];
   lines = 0;
   level: number;
   /** -1 when the last piece cleared nothing. */
@@ -175,8 +188,11 @@ export class Game {
     const { firstLevel } = this.rules;
     this.startLevel = Math.max(firstLevel, Math.floor(options.startLevel ?? firstLevel));
     this.level = this.startLevel;
-    this.board = options.board ?? new Board();
-    this.bag = new Bag(options.random ?? Math.random);
+    const random = options.random ?? Math.random;
+    const { mostHeight, junkRowsPerHeight } = this.rules;
+    this.height = Math.min(mostHeight, Math.max(0, Math.floor(options.height ?? 0)));
+    this.board = options.board ?? junkBoard(this.height * junkRowsPerHeight, random);
+    this.bag = new Bag(random);
     this.sequence = [...(options.sequence ?? [])];
     this.lockDelayMs = options.lockDelayMs ?? DEFAULT_LOCK_DELAY_MS;
     this.maxLockResets = options.maxLockResets ?? DEFAULT_MAX_LOCK_RESETS;
@@ -195,6 +211,17 @@ export class Game {
 
   get isOver(): boolean {
     return this.phase === 'over';
+  }
+
+  /** What LINES shows: the rows gone, or for a game won by a number of them, how many are left. */
+  get linesShown(): number {
+    const { goalLines } = this.rules;
+    return goalLines === null ? this.lines : Math.max(0, goalLines - this.lines);
+  }
+
+  /** Whether there is a score to show or keep. A game with an end to reach has one only once it is reached. */
+  get scoreCounts(): boolean {
+    return this.rules.goalLines === null || this.won;
   }
 
   /** Whether the stack is high enough for the music to hurry. The falling piece does not count. */
@@ -455,7 +482,7 @@ export class Game {
       this.gravityProgress -= 1;
       fell = true;
       if (softDropping) {
-        this.addPoints(this.rules.softDropPoints);
+        this.addDropPoints(this.rules.softDropPoints);
       }
     }
     if (fell && softDropping) {
@@ -484,9 +511,14 @@ export class Game {
       this.piece = { ...piece, y: landing };
       this.lastMoveWasRotation = false;
     }
-    this.addPoints(distance * this.rules.hardDropPoints);
+    this.addDropPoints(distance * this.rules.hardDropPoints);
     this.events.push({ type: 'hardDrop', distance });
     this.lockPiece();
+  }
+
+  private addDropPoints(points: number): void {
+    this.dropPoints += points;
+    this.addPoints(points);
   }
 
   private addPoints(points: number): void {
@@ -582,6 +614,7 @@ export class Game {
 
     if (lines > 0) {
       this.lines += lines;
+      this.clears[Math.min(lines, 4) - 1]! += 1;
       const level = this.rules.levelAfter(this.startLevel, this.lines);
       if (level > this.level) {
         this.level = level;
@@ -618,6 +651,13 @@ export class Game {
 
   private finishClear(): void {
     this.comeDown();
+    const { goalLines } = this.rules;
+    if (goalLines !== null && this.lines >= goalLines) {
+      this.phase = 'over';
+      this.won = true;
+      this.events.push({ type: 'won' });
+      return;
+    }
     this.phase = 'falling';
     this.spawn(this.deal());
     this.applyBufferedInput();

@@ -1,8 +1,6 @@
 import type { LockResult } from '../core/game';
-import { BACK_TO_BACK_MULTIPLIER } from '../core/scoring';
+import { BACK_TO_BACK_MULTIPLIER, LINE_NAMES } from '../core/scoring';
 import { formatScore } from '../render/scene';
-
-const LINE_NAMES = ['', 'SINGLE', 'DOUBLE', 'TRIPLE', 'QUAD'] as const;
 
 /** At most this many lines fit the side panel above the points. */
 export const PANEL_LINES = 4;
@@ -66,7 +64,7 @@ export function bannerForLock(lock: LockResult): Banner | null {
     kind: 'clear',
     headers,
     lines,
-    footer: `+${formatScore(lock.points)}`,
+    footer: lock.points > 0 ? `+${formatScore(lock.points)}` : null,
     durationMs: CLEAR_BANNER_MS,
   };
 }

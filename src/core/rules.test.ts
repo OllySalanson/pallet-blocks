@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { BOARD_HEIGHT, Board } from './board';
 import { Game, type GameOptions } from './game';
 import { seededRandom } from './random';
-import { A_TYPE, MARATHON } from './rules';
+import { A_TYPE, B_TYPE, MARATHON } from './rules';
 
 const plain = { spin: 'none', combo: 0, backToBack: false, perfectClear: false } as const;
 
@@ -126,6 +126,83 @@ describe('A-TYPE, as the 1989 handheld had it', () => {
     game.score = 999_998;
     game.press('hardDrop');
     expect(game.score).toBe(999_999);
+  });
+});
+
+describe('B-TYPE, as the 1989 handheld had it', () => {
+  /** One row short of `gone` rows cleared, with a full one a drop away. */
+  const oneFrom = (gone: number) => {
+    const game = filled(1, { rules: B_TYPE, startLevel: 9, height: 2 });
+    game.lines = gone;
+    return game;
+  };
+
+  it('has two rows of junk for each height, 0 to 5, and no more', () => {
+    const highest = (height: number) =>
+      Math.max(
+        ...Array.from({ length: 20 }, (_, seed) =>
+          new Game({ rules: B_TYPE, height, random: seededRandom(seed) }).board.stackHeight(),
+        ),
+      );
+    expect([0, 1, 2, 3, 4, 5, 6].map(highest)).toEqual([0, 2, 4, 6, 8, 10, 10]);
+  });
+
+  it('has no junk in the other games, and deals them as it did', () => {
+    for (const rules of [MARATHON, A_TYPE]) {
+      const game = new Game({ rules, height: 5, random: seededRandom(3) });
+      expect(game.height).toBe(0);
+      expect(game.board.isEmpty()).toBe(true);
+    }
+  });
+
+  it('counts down from 25, and stays on the level it began on', () => {
+    const game = filled(4, { rules: B_TYPE, startLevel: 3 });
+    expect(game.linesShown).toBe(21);
+    game.lines = 24;
+    expect(game.linesShown).toBe(1);
+    expect([0, 10, 24, 25].map((lines) => B_TYPE.levelAfter(3, lines))).toEqual([3, 3, 3, 3]);
+    expect(B_TYPE.nextLevelAt(3, 0)).toBeNull();
+  });
+
+  it('has the speeds, points and stop of A-TYPE', () => {
+    expect(B_TYPE.msPerRow(9)).toBe(A_TYPE.msPerRow(9));
+    expect(B_TYPE.points({ lines: 4, level: 9, ...plain })).toBe(12_000);
+    expect(B_TYPE.clearMs).toEqual(A_TYPE.clearMs);
+  });
+
+  it('is won when the 25th row has gone, once the stop for it is over', () => {
+    const game = oneFrom(25);
+    game.drainEvents();
+    game.update(1500);
+    expect(game.won).toBe(false);
+    game.update(100);
+    expect(game.won).toBe(true);
+    expect(game.isOver).toBe(true);
+    expect(game.piece).toBeNull();
+    expect(eventTypes(game)).toEqual(['comeDown', 'won']);
+  });
+
+  it('is not won at 24, and is won by more than 25', () => {
+    const short = oneFrom(24);
+    short.update(1600);
+    expect(short.won).toBe(false);
+    expect(short.isOver).toBe(false);
+    const over = oneFrom(28);
+    over.update(1600);
+    expect(over.won).toBe(true);
+    expect(over.linesShown).toBe(0);
+  });
+
+  it('has no score until it is won, and then that of its rows and drops', () => {
+    const game = filled(3, { rules: B_TYPE, startLevel: 1 });
+    expect(game.scoreCounts).toBe(false);
+    expect(game.clears).toEqual([0, 0, 1, 0]);
+    expect(game.dropPoints).toBeGreaterThan(0);
+    expect(game.score).toBe(600 + game.dropPoints);
+    game.lines = 25;
+    game.update(1600);
+    expect(game.scoreCounts).toBe(true);
+    expect(aType().scoreCounts).toBe(true);
   });
 });
 

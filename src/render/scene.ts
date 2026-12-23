@@ -3,12 +3,15 @@ import { pieceCells, type Game } from '../core/game';
 import { shapeOf, type PieceKind } from '../core/pieces';
 import { handheldPictures } from '../core/rules';
 import type { Banner } from '../app/callouts';
+import { tallyAt } from '../app/tally';
 import { TOP_SIZE, type ScoreEntry } from '../app/highScores';
 import {
   CURTAIN_ROW_MS,
   GO_MS,
   GRID_COLUMNS,
+  GRID_HEIGHTS,
   GRID_LEVELS,
+  HEIGHT_COLUMNS,
   PAUSE_ITEMS,
   READY_MS,
   RESULT_ITEMS,
@@ -93,21 +96,50 @@ const CALLOUT_BOX = { x: LEFT_X, y: 129, width: COLUMN_WIDTH, height: 58 };
 const NEXT_BOX = { x: RIGHT_X, y: 21, width: COLUMN_WIDTH, height: 124 };
 const BEST_BOX = { x: RIGHT_X, y: 149, width: COLUMN_WIDTH, height: 38 };
 
-/** A-TYPE's levels, and under them the best scores of the one chosen. */
-const LEVELS_BOX = { x: 63, y: 46, width: 130, height: 64 };
+/** The grid of levels, alone or with the heights beside it, and under them the best scores of what is chosen. */
+const GRID_BOX = { y: 46, height: 64 };
+const LEVELS_WIDTH = 130;
+const HEIGHTS_WIDTH = 86;
+const GRIDS_GAP = 8;
 const TOP_BOX = { x: 53, y: 118, width: 150, height: 60 };
-const LEVEL_CELL = { width: 23, height: 18 };
+const GRID_CELL = { width: 23, height: 18 };
 
-/** Where a level stands in the grid. Neighbours share the line between them. */
-export function levelCell(level: number): Rect {
-  const across = LEVEL_CELL.width - 1;
-  const down = LEVEL_CELL.height - 1;
-  const gridWidth = GRID_COLUMNS * across + 1;
+/** The windows of the levels and, for a game that has them, the heights: centred on the screen together. */
+export function gridBoxes(withHeights: boolean): { levels: Rect; heights: Rect | null } {
+  const width = LEVELS_WIDTH + (withHeights ? GRIDS_GAP + HEIGHTS_WIDTH : 0);
+  const x = Math.floor((SCREEN_WIDTH - width) / 2);
   return {
-    x: LEVELS_BOX.x + Math.floor((LEVELS_BOX.width - gridWidth) / 2) + (level % GRID_COLUMNS) * across,
-    y: LEVELS_BOX.y + 20 + Math.floor(level / GRID_COLUMNS) * down,
-    ...LEVEL_CELL,
+    levels: { ...GRID_BOX, x, width: LEVELS_WIDTH },
+    heights: withHeights ? { ...GRID_BOX, x: x + LEVELS_WIDTH + GRIDS_GAP, width: HEIGHTS_WIDTH } : null,
   };
+}
+
+/** Where a number stands in a grid of `columns` in a window. Neighbours share the line between them. */
+export function gridCell(box: Rect, columns: number, at: number): Rect {
+  const across = GRID_CELL.width - 1;
+  const down = GRID_CELL.height - 1;
+  return {
+    x: box.x + Math.floor((box.width - (columns * across + 1)) / 2) + (at % columns) * across,
+    y: box.y + 20 + Math.floor(at / columns) * down,
+    ...GRID_CELL,
+  };
+}
+
+/** The window over a finished game: its count, and then its results. */
+const RESULTS_BOX = { x: 28, y: 22, width: SCREEN_WIDTH - 56, height: 164 };
+
+/** What the results say of a game. One with an end to reach says how high it began, and how it went. */
+export function resultStats(
+  game: Pick<Game, 'rules' | 'won' | 'score' | 'level' | 'height' | 'linesShown'>,
+): readonly (readonly [string, string])[] {
+  const level = ['LEVEL', String(game.level)] as const;
+  const lines = ['LINES', String(game.linesShown)] as const;
+  const score = ['SCORE', formatScore(game.score)] as const;
+  if (game.rules.goalLines === null) {
+    return [score, level, lines];
+  }
+  const height = ['HEIGHT', String(game.height)] as const;
+  return game.won ? [score, level, height] : [level, height, lines];
 }
 
 /** A menu's settings stand in a column this far in from their labels. */
@@ -116,11 +148,11 @@ const MENU_VALUE_X = 36;
 /** Full rows are wiped from the middle out in this long, however many go; the rest of the stop is held. */
 const WIPE_MS = 320;
 
-/** When full rows turn solid in A-TYPE, and when they come back, in the 1989 handheld's pictures: three times each. */
+/** When full rows turn solid in A-TYPE and B-TYPE, and when they come back, in the 1989 handheld's pictures: three times each. */
 const FLASH_TURNS = [2, 12, 22, 32, 42, 52].map(handheldPictures);
 const FLASH_GONE_MS = handheldPictures(62);
 
-/** How A-TYPE's full rows look `elapsedMs` into the stop: solid and back, three times over, and then gone. */
+/** How A-TYPE's and B-TYPE's full rows look `elapsedMs` into the stop: solid and back, three times over, and then gone. */
 export function flashingRows(elapsedMs: number): 'blocks' | 'solid' | 'gone' {
   if (elapsedMs >= FLASH_GONE_MS) {
     return 'gone';
@@ -245,13 +277,15 @@ export class SceneRenderer {
     if (state.screen.kind === 'title') {
       this.titleScreen(state);
     } else if (state.screen.kind === 'levels') {
-      this.levelsScreen(state, state.screen.level);
+      this.levelsScreen(state, state.screen);
     } else {
       this.playfield(state);
       if (state.screen.kind === 'paused') {
         this.pauseMenu(state.screen.cursor);
       } else if (state.screen.kind === 'nameEntry') {
         this.nameEntry(state, state.screen.name);
+      } else if (state.screen.kind === 'tally') {
+        this.tally(state, state.screen.elapsedMs);
       } else if (state.screen.kind === 'results') {
         this.results(state, state.screen.cursor);
       }
@@ -334,7 +368,7 @@ export class SceneRenderer {
     this.window(BEST_BOX);
     this.heading(state.tableTitle === 'LEADERBOARD' ? 'TOP SCORE' : 'BEST', BEST_BOX);
     this.text(
-      formatScore(bestShown(state.screen, state.best, game.score)),
+      formatScore(bestShown(state.screen, state.best, game.scoreCounts ? game.score : 0)),
       BEST_BOX.x + BEST_BOX.width - 6,
       BEST_BOX.y + 21,
       {
@@ -351,8 +385,10 @@ export class SceneRenderer {
     this.window(box);
     const left = box.x + 6;
     const right = box.x + box.width - 6;
-    this.heading('SCORE', box);
-    this.text(formatScore(game.score), right, box.y + 18, { color: INK, align: 'right' });
+    // A game with an end to reach has no score until it gets there: its height stands there instead.
+    const height = game.rules.goalLines === null ? null : String(game.height);
+    this.heading(height === null ? 'SCORE' : 'HEIGHT', box);
+    this.text(height ?? formatScore(game.score), right, box.y + 18, { color: INK, align: 'right' });
     this.divider(box, box.y + 31);
     // While a new level is announced its row flashes: the speed has just gone up.
     const banner = state.banner?.kind === 'level' ? state.banner : null;
@@ -364,12 +400,12 @@ export class SceneRenderer {
     }
     this.text('LEVEL', left, box.y + 35, { color: levelLit ? RED : INK_SOFT });
     this.text(String(game.level), right, box.y + 35, { color: levelLit ? RED : INK, align: 'right' });
-    // LINES shows the count the next level comes at, so the player can see how close it is.
+    // LINES shows the count the next level comes at, so the player can see how close it is, or how many are left to win.
     this.text('LINES', left, box.y + 46, { color: INK_SOFT });
     const next = game.rules.nextLevelAt(game.startLevel, game.lines);
     const goal = next === null ? '' : `/${next}`;
     this.text(goal, right, box.y + 46, { color: INK_SOFT, align: 'right' });
-    this.text(String(game.lines), right - this.font.measure(goal) - 1, box.y + 46, {
+    this.text(String(game.linesShown), right - this.font.measure(goal) - 1, box.y + 46, {
       color: INK,
       align: 'right',
     });
@@ -432,7 +468,7 @@ export class SceneRenderer {
       }
     }
 
-    const curtainRows = this.curtainRows(screen);
+    const curtainRows = game.won ? 0 : this.curtainRows(screen);
     const clearing = game.phase === 'clearing' ? new Set(game.clearingRows) : null;
     const clearElapsedMs = game.clearDelayMs - game.clearTimerMs;
     const clearProgress = Math.min(1, clearElapsedMs / WIPE_MS);
@@ -731,22 +767,48 @@ export class SceneRenderer {
     [1, 3, 5].forEach((width, step) => ctx.fillRect(x - (width - 1) / 2, tipY - facing * step, width, 1));
   }
 
+  /** A game won: what it cleared is counted up, one kind at a time, and the drops last. */
+  private tally(state: SceneState, elapsedMs: number): void {
+    const game = state.game;
+    if (!game) {
+      return;
+    }
+    this.shade();
+    this.window(RESULTS_BOX);
+    const box = RESULTS_BOX;
+    this.text('CLEAR!', box.x + box.width / 2, box.y + 6, { ...TITLE_TEXT, align: 'center', scale: 2 });
+
+    const right = box.x + box.width - 24;
+    const { rows, total } = tallyAt(game, elapsedMs);
+    rows.forEach((row, i) => {
+      const y = box.y + 38 + i * 17;
+      this.text(row.label, box.x + 24, y, { color: INK_SOFT });
+      if (row.count !== null && row.each !== null) {
+        this.text(`${row.count} x ${formatScore(row.each)}`, box.x + 128, y, { color: INK, align: 'right' });
+      }
+      this.text(formatScore(row.points), right, y, { color: INK, align: 'right' });
+    });
+    this.divider(box, box.y + box.height - 35);
+    this.text('SCORE', box.x + 24, box.y + box.height - 25, { color: RED });
+    this.text(formatScore(total), right, box.y + box.height - 25, { color: INK, align: 'right' });
+  }
+
   private results(state: SceneState, cursor: number): void {
     const game = state.game;
-    const box = { x: 28, y: 22, width: SCREEN_WIDTH - 56, height: 164 };
+    const box = RESULTS_BOX;
     this.shade();
     this.window(box);
     const centre = box.x + box.width / 2;
-    this.text('GAME OVER', centre, box.y + 6, { ...TITLE_TEXT, align: 'center', scale: 2 });
+    this.text(game?.won ? 'CLEAR!' : 'GAME OVER', centre, box.y + 6, {
+      ...TITLE_TEXT,
+      align: 'center',
+      scale: 2,
+    });
 
     const left = box.x + 10;
     const right = box.x + box.width - 10;
     if (game) {
-      const stats: [string, string][] = [
-        ['SCORE', formatScore(game.score)],
-        ['LEVEL', String(game.level)],
-        ['LINES', String(game.lines)],
-      ];
+      const stats = resultStats(game);
       stats.forEach(([label, value], i) => {
         const x = box.x + Math.round((box.width * (2 * i + 1)) / 6);
         this.text(label, x, box.y + 29, { color: INK_SOFT, align: 'center' });
@@ -827,26 +889,18 @@ export class SceneRenderer {
     });
   }
 
-  /** A-TYPE's levels, in two rows of five, over the three best scores of the one chosen. */
-  private levelsScreen(state: SceneState, chosen: number): void {
+  /** The levels, in two rows of five, and the heights in two of three, over the best scores of what is chosen. */
+  private levelsScreen(state: SceneState, screen: Extract<Screen, { kind: 'levels' }>): void {
     this.fallingDecor(state.nowMs);
     const centre = SCREEN_WIDTH / 2;
-    this.text('A-TYPE', centre, 24, { ...TITLE_TEXT, align: 'center', scale: 2 });
+    this.text(screen.type, centre, 24, { ...TITLE_TEXT, align: 'center', scale: 2 });
 
-    this.window(LEVELS_BOX);
-    this.heading('LEVEL', LEVELS_BOX);
-    const ctx = this.ctx;
-    for (let level = 0; level < GRID_LEVELS; level += 1) {
-      const cell = levelCell(level);
-      ctx.fillStyle = FRAME;
-      ctx.fillRect(cell.x, cell.y, cell.width, cell.height);
-      const lit = level === chosen && Math.floor(state.nowMs / 300) % 2 === 0;
-      ctx.fillStyle = level === chosen ? (lit ? GOLD : GOLD_WASH) : CREAM;
-      ctx.fillRect(cell.x + 1, cell.y + 1, cell.width - 2, cell.height - 2);
-      this.text(String(level), cell.x + cell.width / 2, cell.y + (cell.height - this.font.capHeight) / 2, {
-        color: INK,
-        align: 'center',
-      });
+    const blinkOn = Math.floor(state.nowMs / 300) % 2 === 0;
+    const { levels, heights } = gridBoxes(screen.height !== null);
+    this.grid('LEVEL', levels, GRID_COLUMNS, GRID_LEVELS, screen.level, screen.on !== 'level' || blinkOn);
+    if (heights && screen.height !== null) {
+      const lit = screen.on !== 'height' || blinkOn;
+      this.grid('HEIGHT', heights, HEIGHT_COLUMNS, GRID_HEIGHTS, screen.height, lit);
     }
 
     this.window(TOP_BOX);
@@ -861,6 +915,24 @@ export class SceneRenderer {
       this.text(entry.name, TOP_BOX.x + 22, y, { color: INK });
       this.text(formatScore(entry.score), TOP_BOX.x + TOP_BOX.width - 8, y, { color: INK, align: 'right' });
     });
+  }
+
+  /** A window of numbers from 0 to choose from. The one chosen blinks while the keys are on this grid. */
+  private grid(label: string, box: Rect, columns: number, count: number, chosen: number, lit: boolean): void {
+    this.window(box);
+    this.heading(label, box);
+    const ctx = this.ctx;
+    for (let at = 0; at < count; at += 1) {
+      const cell = gridCell(box, columns, at);
+      ctx.fillStyle = FRAME;
+      ctx.fillRect(cell.x, cell.y, cell.width, cell.height);
+      ctx.fillStyle = at === chosen ? (lit ? GOLD : GOLD_WASH) : CREAM;
+      ctx.fillRect(cell.x + 1, cell.y + 1, cell.width - 2, cell.height - 2);
+      this.text(String(at), cell.x + cell.width / 2, cell.y + (cell.height - this.font.capHeight) / 2, {
+        color: INK,
+        align: 'center',
+      });
+    }
   }
 
   /** Pieces drifting down behind the title, in the backdrop's own blues. */
@@ -1076,9 +1148,10 @@ export function tableRows(table: readonly ScoreEntry[], highlight: number, count
  * The BEST box. While a game is on, its score counts as soon as it passes the
  * best. Once the results are up, the score has been saved or skipped, so the
  * box shows the top of the table the player can see, not a score Esc threw away.
+ * Nor does it give a score away that is still being counted.
  */
 export function bestShown(screen: Screen, best: number, score: number): number {
-  return screen.kind === 'results' ? best : Math.max(best, score);
+  return screen.kind === 'results' || screen.kind === 'tally' ? best : Math.max(best, score);
 }
 
 /** Minutes and seconds. */
@@ -1101,8 +1174,12 @@ export function helpFor(screen: Screen, nowMs: number, focused: boolean, touch =
       const hints = touch ? TOUCH_TITLE_HINTS : TITLE_HINTS;
       return hints[Math.floor(nowMs / TITLE_HINT_MS) % hints.length]!;
     }
-    case 'levels':
-      return touch ? 'D-PAD CHOOSE   OK START   BACK TITLE' : 'ARROWS CHOOSE   ENTER START   ESC TITLE';
+    case 'levels': {
+      // B-TYPE has its height to choose once its level is.
+      const ok = screen.on === 'level' && screen.height !== null ? 'HEIGHT' : 'START';
+      const back = screen.on === 'height' ? 'LEVEL' : 'TITLE';
+      return touch ? `D-PAD CHOOSE   OK ${ok}   BACK ${back}` : `ARROWS CHOOSE   ENTER ${ok}   ESC ${back}`;
+    }
     case 'ready':
     case 'playing':
       return touch ? 'UP TURN   OK DROP   BACK PAUSE' : 'Z X TURN  C HOLD  SPACE DROP  P PAUSE';
@@ -1110,6 +1187,8 @@ export function helpFor(screen: Screen, nowMs: number, focused: boolean, touch =
       return touch ? 'OK SELECT   BACK RESUME' : 'ENTER SELECT   ESC RESUME';
     case 'toppingOut':
       return '';
+    case 'tally':
+      return touch ? 'OK NEXT' : 'ENTER NEXT';
     case 'nameEntry':
       // Esc throws the score away, so the bar must say so.
       return touch ? 'D-PAD SPELL   OK SAVE   BACK SKIP' : 'TYPE YOUR NAME   ENTER SAVE   ESC SKIP';

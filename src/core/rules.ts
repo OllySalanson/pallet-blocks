@@ -8,8 +8,8 @@ import {
   type LockScoreInput,
 } from './scoring';
 
-/** The games on the title: today's long game, and the long game of the 1989 handheld. */
-export const GAME_TYPES = ['MARATHON', 'A-TYPE'] as const;
+/** The games on the title: today's long game, and the 1989 handheld's two, the long one and the one of 25 rows. */
+export const GAME_TYPES = ['MARATHON', 'A-TYPE', 'B-TYPE'] as const;
 export type GameType = (typeof GAME_TYPES)[number];
 
 /** Everything the games on the title do differently. How a piece handles is the same in all of them. */
@@ -37,6 +37,11 @@ export interface Rules {
   readonly softDropPoints: number;
   readonly hardDropPoints: number;
   readonly mostPoints: number;
+  /** How many rows win the game, or null when it goes on until it is lost. */
+  readonly goalLines: number | null;
+  /** The most HEIGHT there is to choose, and how many rows of junk each one of it starts with. */
+  readonly mostHeight: number;
+  readonly junkRowsPerHeight: number;
 }
 
 /** The game as it is played today. */
@@ -55,6 +60,9 @@ export const MARATHON: Rules = {
   softDropPoints: SOFT_DROP_POINTS_PER_CELL,
   hardDropPoints: HARD_DROP_POINTS_PER_CELL,
   mostPoints: Infinity,
+  goalLines: null,
+  mostHeight: 0,
+  junkRowsPerHeight: 0,
 };
 
 /** Some pictures of the 1989 handheld game's, in milliseconds. It drew 59.73 a second. */
@@ -91,6 +99,28 @@ export const A_TYPE: Rules = {
   softDropPoints: 1,
   hardDropPoints: 1,
   mostPoints: 999_999,
+  goalLines: null,
+  mostHeight: 0,
+  junkRowsPerHeight: 0,
 };
 
-export const RULES: Readonly<Record<GameType, Rules>> = { MARATHON, 'A-TYPE': A_TYPE };
+/**
+ * The 1989 handheld's other game: 25 rows to clear, on a level that never goes
+ * up, over as many rows of junk as the player asks for. Its points are the same,
+ * but they are counted up only when it is won.
+ */
+export const B_TYPE: Rules = {
+  ...A_TYPE,
+  type: 'B-TYPE',
+  levelAfter: (startLevel) => startLevel,
+  nextLevelAt: () => null,
+  goalLines: 25,
+  mostHeight: 5,
+  junkRowsPerHeight: 2,
+};
+
+export const RULES: Readonly<Record<GameType, Rules>> = {
+  MARATHON,
+  'A-TYPE': A_TYPE,
+  'B-TYPE': B_TYPE,
+};

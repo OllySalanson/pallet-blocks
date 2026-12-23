@@ -97,3 +97,6 @@ export function lockPoints(input: LockScoreInput): number {
   }
   return Math.floor(points * level);
 }
+
+/** What one, two, three and four rows at once are called. */
+export const LINE_NAMES = ['', 'SINGLE', 'DOUBLE', 'TRIPLE', 'QUAD'] as const;

@@ -274,6 +274,9 @@ export const TUNES: Readonly<Record<Exclude<MusicType, 'OFF'>, Tune>> = {
   'C-TYPE': MENUET,
 };
 
+/** What plays, once through, when a game of 25 rows is won: the 1989 handheld's own choice. */
+export const WINNING_TUNE = TREPAK;
+
 /** One note or drum, as it is played. */
 export interface PlayedNote {
   readonly voice: VoiceName;
