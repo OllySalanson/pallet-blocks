@@ -90,6 +90,21 @@ const MENU_VALUE_X = 36;
 /** Full rows are wiped from the middle out in this long, however many go; the rest of the stop is held. */
 const WIPE_MS = 320;
 
+/** A picture of the 1989 games', in milliseconds. */
+const PICTURE_MS = 1000 / 60;
+/**
+ * The pictures of four rows going that are white all over behind the pieces,
+ * counted from the one the rows went on. The 1989 living-room game turned one
+ * picture in every four white, five times in a third of a second. These are its
+ * first and third and no more: three flashes in a second can set off a seizure.
+ */
+const WHITE_PICTURES: readonly number[] = [0, 8];
+
+/** Whether the screen is white behind the pieces `elapsedMs` into `rows` rows going. */
+export function whiteBehind(rows: number, elapsedMs: number): boolean {
+  return rows === 4 && WHITE_PICTURES.includes(Math.round(elapsedMs / PICTURE_MS));
+}
+
 /** How long a callout stays up. */
 export const CALLOUT_MS = 1800;
 /** Callouts and banners blink this long as they arrive, then hold steady. */
@@ -171,6 +186,8 @@ export interface SceneState {
   readonly focused: boolean;
   /** Played by a host's touch pad: the help bar names its buttons, and a name is spelt with the d-pad. */
   readonly touch: boolean;
+  /** Whether the screen may flash: not for a player who has asked for less motion. */
+  readonly flashes: boolean;
   readonly playerName: string | null;
   readonly titleItems: readonly MenuItem[];
   readonly best: number;
@@ -200,12 +217,18 @@ export class SceneRenderer {
   draw(state: SceneState): void {
     const ctx = this.ctx;
     ctx.imageSmoothingEnabled = false;
-    this.backdrop();
+    const game = state.game;
+    const white =
+      state.flashes &&
+      state.screen.kind === 'playing' &&
+      game?.phase === 'clearing' &&
+      whiteBehind(game.clearingRows.length, game.clearDelayMs - game.clearTimerMs);
+    this.backdrop(white);
 
     if (state.screen.kind === 'title') {
       this.titleScreen(state);
     } else {
-      this.playfield(state);
+      this.playfield(state, white);
       if (state.screen.kind === 'paused') {
         this.pauseMenu(state.screen.cursor);
       } else if (state.screen.kind === 'nameEntry') {
@@ -221,10 +244,13 @@ export class SceneRenderer {
 
   // --- Chrome ----------------------------------------------------------------
 
-  private backdrop(): void {
+  private backdrop(white: boolean): void {
     const ctx = this.ctx;
-    ctx.fillStyle = BACKDROP;
+    ctx.fillStyle = white ? CREAM_LIT : BACKDROP;
     ctx.fillRect(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT);
+    if (white) {
+      return;
+    }
     // Two-pixel bands, the way the party screens of the handheld games are never one flat colour.
     ctx.fillStyle = BACKDROP_BAND;
     for (let y = 2; y < SCREEN_HEIGHT; y += 4) {
@@ -261,7 +287,7 @@ export class SceneRenderer {
 
   // --- The playfield ---------------------------------------------------------
 
-  private playfield(state: SceneState): void {
+  private playfield(state: SceneState, white: boolean): void {
     const game = state.game;
     if (!game) {
       return;
@@ -298,7 +324,7 @@ export class SceneRenderer {
       },
     );
 
-    this.well(state, game);
+    this.well(state, game, white);
   }
 
   private stats(game: Game, state: SceneState): void {
@@ -364,14 +390,14 @@ export class SceneRenderer {
     }
   }
 
-  private well(state: SceneState, game: Game): void {
+  private well(state: SceneState, game: Game, white: boolean): void {
     const ctx = this.ctx;
     const screen = state.screen;
     const bump = state.trail && state.effectsMs - state.trail.atMs < DROP_BUMP_MS ? 1 : 0;
     this.window({ ...WELL_FRAME, y: WELL_FRAME.y + bump });
     const fieldY = FIELD_Y + bump;
 
-    ctx.fillStyle = WELL;
+    ctx.fillStyle = white ? CREAM_LIT : WELL;
     ctx.fillRect(FIELD_X, fieldY, FIELD_WIDTH, FIELD_HEIGHT);
 
     if (!piecesShown(screen)) {
@@ -379,7 +405,7 @@ export class SceneRenderer {
     }
 
     // A dot at every cell corner: enough of a grid to line up by, quiet enough to ignore.
-    ctx.fillStyle = WELL_GRID;
+    ctx.fillStyle = white ? CREAM_LIT : WELL_GRID;
     for (let x = 1; x < BOARD_WIDTH; x += 1) {
       for (let y = 1; y < VISIBLE_ROWS; y += 1) {
         ctx.fillRect(FIELD_X + x * CELL - 1, fieldY + y * CELL - 1, 2, 2);

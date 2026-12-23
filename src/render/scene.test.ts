@@ -20,6 +20,7 @@ import {
   TITLE_ROWS,
   topRowShown,
   TOUCH_FOCUS_HINT,
+  whiteBehind,
 } from './scene';
 import type { Screen } from '../app/screens';
 
@@ -289,5 +290,27 @@ describe('lock delay shade', () => {
     }
     // Still clearly the piece's own colour at its darkest.
     expect(lockShade(1)).toBeLessThanOrEqual(0.5);
+  });
+});
+
+describe('four rows going', () => {
+  /** Each picture of the longest stop there is, at sixty a second, and whether it is white. */
+  const pictures = (rows: number) =>
+    Array.from({ length: 31 }, (_, picture) => whiteBehind(rows, (picture * 1000) / 60));
+
+  it("turns the screen white behind the pieces for one picture at a time, on 1989's beat of one in four", () => {
+    const white = pictures(4).flatMap((isWhite, picture) => (isWhite ? [picture] : []));
+    expect(white[0]).toBe(0);
+    expect(white.every((picture) => picture % 4 === 0)).toBe(true);
+  });
+
+  it('flashes fewer than three times, so it is under the three a second that can set off a seizure', () => {
+    expect(pictures(4).filter(Boolean)).toHaveLength(2);
+  });
+
+  it('is for four rows and no fewer', () => {
+    for (const rows of [1, 2, 3]) {
+      expect(pictures(rows)).not.toContain(true);
+    }
   });
 });

@@ -52,6 +52,9 @@ const arpeggio = (
   vol = 0.5,
 ) => notes.map((note, i): Note => ({ at: i * step, freq: midi(note), dur, type, vol }));
 
+/** One picture in every four of 1989's sixty a second: the beat its four rows flashed to. */
+export const FOUR_ROWS_BEAT_S = 4 / 60;
+
 const SOUNDS: Readonly<Record<SoundName, { readonly notes: readonly Note[]; readonly noise?: number }>> = {
   move: { notes: [{ at: 0, freq: 1320, dur: 0.018, vol: 0.18 }] },
   rotate: { notes: [{ at: 0, freq: 740, to: 1180, dur: 0.045, vol: 0.22 }] },
@@ -67,10 +70,20 @@ const SOUNDS: Readonly<Record<SoundName, { readonly notes: readonly Note[]; read
   clear1: { notes: arpeggio([72, 79], 0.06, 0.08) },
   clear2: { notes: arpeggio([72, 76, 79], 0.055, 0.08) },
   clear3: { notes: arpeggio([72, 76, 79, 84], 0.05, 0.08) },
+  // Like nothing else, as in 1989, in two parts: a leap over and over while the
+  // screen flashes and the rows go, then a call that rings on into the next piece.
   clear4: {
     notes: [
-      ...arpeggio([72, 76, 79, 84, 88, 91], 0.045, 0.09),
-      ...arpeggio([60, 67], 0.09, 0.14, 'triangle', 0.6),
+      ...[0, 1, 2, 3, 4].flatMap((i): Note[] => [
+        { at: i * FOUR_ROWS_BEAT_S, freq: midi(67), dur: 0.034, vol: 0.45 },
+        { at: (i + 0.5) * FOUR_ROWS_BEAT_S, freq: midi(86), dur: 0.034, vol: 0.45 },
+        { at: i * FOUR_ROWS_BEAT_S, freq: midi(43), dur: 0.05, type: 'triangle', vol: 0.6 },
+      ]),
+      { at: 0.37, freq: midi(79), dur: 0.07, vol: 0.45 },
+      { at: 0.44, freq: midi(83), dur: 0.07, vol: 0.45 },
+      { at: 0.51, freq: midi(91), dur: 0.42, vol: 0.45 },
+      { at: 0.37, freq: midi(55), dur: 0.14, type: 'triangle', vol: 0.6 },
+      { at: 0.51, freq: midi(47), dur: 0.42, type: 'triangle', vol: 0.6 },
     ],
   },
   spin: { notes: [{ at: 0, freq: 600, to: 2400, dur: 0.16, vol: 0.25 }] },

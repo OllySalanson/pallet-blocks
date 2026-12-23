@@ -166,6 +166,8 @@ export class PalletBlocksApp {
   private readonly music: Music;
   private readonly localScores: LocalScores;
   private readonly resizeObserver: ResizeObserver | null;
+  /** Whether the player's own machine asks for less motion. */
+  private readonly lessMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
   /** Puts the host's element back as it was before the game was mounted. */
   private readonly giveBack: () => void;
   private renderer: SceneRenderer | null = null;
@@ -414,6 +416,7 @@ export class PalletBlocksApp {
       muted: this.sound.muted,
       focused: this.root.contains(document.activeElement),
       touch: this.touch,
+      flashes: !this.lessMotion.matches,
       playerName: this.options.playerName ? cleanName(this.options.playerName) : null,
       titleItems: this.titleItems().map((item) => this.titleItem(item)),
       best: this.table[0]?.score ?? 0,
