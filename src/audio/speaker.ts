@@ -62,10 +62,10 @@ export class Speaker {
     }
   }
 
-  /** A quarter of a second of white noise, for thuds and drums. */
+  /** Two seconds of white noise, for thuds, drums and a rocket's engine. */
   noise(ctx: AudioContext): AudioBuffer {
     if (!this.noiseBuffer) {
-      const length = Math.floor(ctx.sampleRate * 0.25);
+      const length = Math.floor(ctx.sampleRate * 2);
       this.noiseBuffer = ctx.createBuffer(1, length, ctx.sampleRate);
       const data = this.noiseBuffer.getChannelData(0);
       for (let i = 0; i < length; i += 1) {

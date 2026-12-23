@@ -3,6 +3,7 @@ import { pieceCells, type Game } from '../core/game';
 import { shapeOf, type PieceKind } from '../core/pieces';
 import { handheldPictures } from '../core/rules';
 import type { Banner } from '../app/callouts';
+import { ENGINE_MS, LIFT_OFF_MS, SMOKE_MS, climbAt, type RocketSize } from '../app/rocket';
 import { tallyAt } from '../app/tally';
 import { TOP_SIZE, type ScoreEntry } from '../app/highScores';
 import {
@@ -41,6 +42,7 @@ import {
   WELL_GRID,
   type BlockTones,
 } from './palette';
+import { ROCKETS, ROCKET_COLOURS } from './rockets';
 import type { PixelFont, TextStyle } from './pixelFont';
 
 /** The game's own resolution. It is drawn at this size and scaled up by whole pixels. */
@@ -123,6 +125,39 @@ export function gridCell(box: Rect, columns: number, at: number): Rect {
     y: box.y + 20 + Math.floor(at / columns) * down,
     ...GRID_CELL,
   };
+}
+
+/** The rocket's pad stands here, under this many stars. */
+const PAD_Y = SCREEN_HEIGHT - BAR_HEIGHT - 24;
+const STARS = 46;
+
+/** A puff of smoke is seen for this long, and there is a new one this often, until the rocket is well away. */
+const PUFF_MS = 1900;
+const PUFF_EVERY_MS = 85;
+const LAST_PUFF_MS = LIFT_OFF_MS + 1400;
+
+/** The smoke about a rocket's pad: how far each puff is from its middle, how big it is, and which of three shades. */
+export function smokePuffs(
+  elapsedMs: number,
+): readonly { readonly x: number; readonly y: number; readonly radius: number; readonly tone: number }[] {
+  const puffs = [];
+  for (let i = 0; SMOKE_MS + i * PUFF_EVERY_MS <= Math.min(elapsedMs, LAST_PUFF_MS); i += 1) {
+    const born = SMOKE_MS + i * PUFF_EVERY_MS;
+    const age = (elapsedMs - born) / PUFF_MS;
+    if (age >= 1) {
+      continue;
+    }
+    // There is more of it, and it goes further, once the engine is lit.
+    const force = born >= ENGINE_MS ? 1 : 0.45;
+    const side = i % 2 === 0 ? 1 : -1;
+    puffs.push({
+      x: side * (6 + (40 + ((i * 17) % 34)) * force * Math.sqrt(age)),
+      y: -((i * 7) % 9) * force * age * 2,
+      radius: Math.max(1, Math.round((2 + 7 * force) * Math.sin(Math.PI * Math.min(1, age * 0.75 + 0.25)))),
+      tone: i % 3,
+    });
+  }
+  return puffs;
 }
 
 /** The window over a finished game: its count, and then its results. */
@@ -278,6 +313,8 @@ export class SceneRenderer {
       this.titleScreen(state);
     } else if (state.screen.kind === 'levels') {
       this.levelsScreen(state, state.screen);
+    } else if (state.screen.kind === 'rocket') {
+      this.rocketShow(state.screen.size, state.screen.elapsedMs);
     } else {
       this.playfield(state);
       if (state.screen.kind === 'paused') {
@@ -767,6 +804,84 @@ export class SceneRenderer {
     [1, 3, 5].forEach((width, step) => ctx.fillRect(x - (width - 1) / 2, tipY - facing * step, width, 1));
   }
 
+  /** A great score's rocket: it smokes on its pad under the stars, lights its engine and goes. */
+  private rocketShow(size: RocketSize, elapsedMs: number): void {
+    const ctx = this.ctx;
+    ctx.fillStyle = WELL;
+    ctx.fillRect(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT);
+    for (let i = 0; i < STARS; i += 1) {
+      ctx.fillStyle = i % 4 === 0 ? CREAM_LIT : BAR_MUTED;
+      ctx.fillRect((i * 97 + 13) % SCREEN_WIDTH, BAR_HEIGHT + 4 + ((i * 53) % (PAD_Y - 50)), 1, 1);
+    }
+
+    const picture = ROCKETS[size];
+    const width = picture[0]!.length;
+    const left = Math.floor((SCREEN_WIDTH - width) / 2);
+    const top = PAD_Y - picture.length - climbAt(elapsedMs);
+    this.launchTower(left - 13, picture.length + 5);
+
+    if (elapsedMs >= ENGINE_MS) {
+      // The flame flickers between two lengths, a hot heart in a red coat.
+      const long = Math.floor(elapsedMs / 60) % 2 === 0 ? 3 : 0;
+      const middle = left + Math.floor(width / 2);
+      const base = top + picture.length;
+      [
+        { tone: RED, half: size + 2, length: 7 + size * 4 + long },
+        { tone: GOLD, half: size + 1, length: 4 + size * 3 + long },
+        { tone: CREAM_LIT, half: size, length: 2 + size * 2 },
+      ].forEach(({ tone, half, length }) => {
+        ctx.fillStyle = tone;
+        for (let y = 0; y < length; y += 1) {
+          const reach = Math.round(half * (1 - y / length));
+          ctx.fillRect(middle - reach, base + y, reach * 2 + 1, 1);
+        }
+      });
+    }
+    picture.forEach((row, y) => {
+      [...row].forEach((letter, x) => {
+        const colour = ROCKET_COLOURS[letter];
+        if (colour) {
+          ctx.fillStyle = colour;
+          ctx.fillRect(left + x, top + y, 1, 1);
+        }
+      });
+    });
+
+    // The ground is in front of the flame, and the smoke in front of it all.
+    ctx.fillStyle = BLOCK_TONES.G.base;
+    ctx.fillRect(SCREEN_WIDTH / 2 - 34, PAD_Y, 68, 4);
+    ctx.fillStyle = BLOCK_TONES.G.dark;
+    ctx.fillRect(SCREEN_WIDTH / 2 - 34, PAD_Y + 4, 68, 3);
+    ctx.fillStyle = BACKDROP_BAND;
+    ctx.fillRect(0, PAD_Y + 7, SCREEN_WIDTH, SCREEN_HEIGHT - PAD_Y - 7);
+    ctx.fillStyle = BACKDROP;
+    ctx.fillRect(0, PAD_Y + 9, SCREEN_WIDTH, SCREEN_HEIGHT - PAD_Y - 9);
+    for (const { x, y, radius, tone } of smokePuffs(elapsedMs)) {
+      this.disc(SCREEN_WIDTH / 2 + x, PAD_Y + 3 + y, radius, [CREAM_DIM, CREAM, CREAM_LIT][tone]!);
+    }
+  }
+
+  /** The tower beside a rocket: two posts and the cross-pieces between them. */
+  private launchTower(x: number, height: number): void {
+    const ctx = this.ctx;
+    ctx.fillStyle = BLOCK_TONES.G.dark;
+    ctx.fillRect(x, PAD_Y - height, 1, height);
+    ctx.fillRect(x + 8, PAD_Y - height, 1, height);
+    for (let y = 0; y < height; y += 1) {
+      const across = y % 16;
+      ctx.fillRect(x + (across < 8 ? across : 16 - across), PAD_Y - 1 - y, 1, 1);
+    }
+    ctx.fillRect(x, PAD_Y - height, 13, 1);
+  }
+
+  private disc(x: number, y: number, radius: number, colour: string): void {
+    this.ctx.fillStyle = colour;
+    for (let row = -radius; row <= radius; row += 1) {
+      const half = Math.round(Math.sqrt(radius * radius - row * row));
+      this.ctx.fillRect(Math.round(x) - half, Math.round(y) + row, half * 2 + 1, 1);
+    }
+  }
+
   /** A game won: what it cleared is counted up, one kind at a time, and the drops last. */
   private tally(state: SceneState, elapsedMs: number): void {
     const game = state.game;
@@ -1187,6 +1302,7 @@ export function helpFor(screen: Screen, nowMs: number, focused: boolean, touch =
       return touch ? 'OK SELECT   BACK RESUME' : 'ENTER SELECT   ESC RESUME';
     case 'toppingOut':
       return '';
+    case 'rocket':
     case 'tally':
       return touch ? 'OK NEXT' : 'ENTER NEXT';
     case 'nameEntry':

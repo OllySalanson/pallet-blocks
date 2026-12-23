@@ -20,6 +20,8 @@ export type SoundName =
   | 'clear3'
   | 'clear4'
   | 'comeDown'
+  | 'smoke'
+  | 'engine'
   | 'spin'
   | 'allClear'
   | 'levelUp'
@@ -56,7 +58,15 @@ const arpeggio = (
 /** One picture in every four of 1989's sixty a second: the beat its four rows flashed to. */
 export const FOUR_ROWS_BEAT_S = 4 / 60;
 
-const SOUNDS: Readonly<Record<SoundName, { readonly notes: readonly Note[]; readonly noise?: number }>> = {
+interface Sound {
+  readonly notes: readonly Note[];
+  /** How many seconds of hiss go with it, dying away. */
+  readonly noise?: number;
+  /** Hiss that swells to the middle instead, below this pitch: a roar. */
+  readonly roarBelow?: number;
+}
+
+const SOUNDS: Readonly<Record<SoundName, Sound>> = {
   move: { notes: [{ at: 0, freq: 1320, dur: 0.018, vol: 0.18 }] },
   rotate: { notes: [{ at: 0, freq: 740, to: 1180, dur: 0.045, vol: 0.22 }] },
   softDrop: { notes: [{ at: 0, freq: 300, dur: 0.012, type: 'triangle', vol: 0.25 }] },
@@ -89,6 +99,13 @@ const SOUNDS: Readonly<Record<SoundName, { readonly notes: readonly Note[]; read
   },
   // The rows above landing where the full ones were: a thud.
   comeDown: { notes: [{ at: 0, freq: 150, to: 45, dur: 0.12, type: 'triangle', vol: 0.9 }], noise: 0.07 },
+  // A rocket on its pad: the hiss of its smoke, and then its engine.
+  smoke: { notes: [], noise: 1.9, roarBelow: 2600 },
+  engine: {
+    notes: [{ at: 0, freq: 38, to: 62, dur: 4.6, type: 'triangle', vol: 0.5 }],
+    noise: 5,
+    roarBelow: 420,
+  },
   spin: { notes: [{ at: 0, freq: 600, to: 2400, dur: 0.16, vol: 0.25 }] },
   allClear: { notes: arpeggio([84, 88, 91, 96, 91, 96], 0.07, 0.1) },
   // A quick climb to a held top note over a low one: unmistakably not a line clear.
@@ -115,6 +132,8 @@ const SOUNDS: Readonly<Record<SoundName, { readonly notes: readonly Note[]; read
 
 export class Sfx {
   private readonly speaker: Speaker;
+  /** The roars still sounding. */
+  private roars: GainNode[] = [];
 
   constructor(speaker: Speaker) {
     this.speaker = speaker;
@@ -133,8 +152,16 @@ export class Sfx {
       this.tone(ctx, out, start, note);
     }
     if (sound.noise) {
-      this.noise(ctx, out, start, sound.noise);
+      this.noise(ctx, out, start, sound.noise, sound.roarBelow);
     }
+  }
+
+  /** Cuts a roar short: nobody is watching the rocket any more. */
+  endRoar(): void {
+    for (const roar of this.roars) {
+      roar.disconnect();
+    }
+    this.roars = [];
   }
 
   private tone(ctx: AudioContext, out: AudioNode, start: number, note: Note): void {
@@ -158,13 +185,27 @@ export class Sfx {
     osc.stop(t1 + 0.01);
   }
 
-  private noise(ctx: AudioContext, out: AudioNode, start: number, dur: number): void {
+  private noise(ctx: AudioContext, out: AudioNode, start: number, dur: number, roarBelow?: number): void {
     const source = ctx.createBufferSource();
     source.buffer = this.speaker.noise(ctx);
     const gain = ctx.createGain();
-    gain.gain.setValueAtTime(0.35, start);
+    if (roarBelow === undefined) {
+      gain.gain.setValueAtTime(0.35, start);
+      source.connect(gain);
+    } else {
+      // Longer than the hiss there is, so it goes round.
+      source.loop = true;
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(roarBelow, start);
+      gain.gain.setValueAtTime(0.001, start);
+      gain.gain.exponentialRampToValueAtTime(0.5, start + dur * 0.3);
+      gain.gain.setValueAtTime(0.5, start + dur * 0.5);
+      source.connect(filter);
+      filter.connect(gain);
+      this.roars.push(gain);
+    }
     gain.gain.exponentialRampToValueAtTime(0.001, start + dur);
-    source.connect(gain);
     gain.connect(out);
     source.start(start);
     source.stop(start + dur + 0.01);
