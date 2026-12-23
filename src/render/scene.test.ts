@@ -3,6 +3,7 @@ import { A_TYPE, B_TYPE } from '../core/rules';
 import { describe, expect, it } from 'vitest';
 import { BUFFER_ROWS, VISIBLE_ROWS } from '../core/board';
 import {
+  barButton,
   bestShown,
   FOCUS_HINT,
   fitName,
@@ -254,21 +255,39 @@ describe('help bar by touch', () => {
     expect(helpFor({ kind: 'paused', cursor: 0, readyElapsedMs: null }, 0, true)).toMatch(keyboardWords);
     for (const screen of screens) {
       for (let nowMs = 0; nowMs < 20_000; nowMs += 1300) {
-        const help = helpFor(screen, nowMs, true, true);
+        const help = helpFor(screen, nowMs, true, 'pad');
         expect(help, `${screen.kind} at ${nowMs}`).not.toMatch(keyboardWords);
       }
     }
   });
 
+  it('names no button there is not, played with fingers', () => {
+    for (const screen of screens) {
+      for (let nowMs = 0; nowMs < 20_000; nowMs += 1300) {
+        const help = helpFor(screen, nowMs, true, 'fingers');
+        expect(help, `${screen.kind} at ${nowMs}`).not.toMatch(
+          /\b(ENTER|ESC|SPACE|ARROWS|SHIFT|CLICK|OK|D-PAD)\b/,
+        );
+      }
+    }
+  });
+
+  it('has a button to pause with and one to go back from the grids', () => {
+    expect(barButton({ kind: 'playing' })).toBe('PAUSE');
+    expect(barButton({ kind: 'ready', elapsedMs: 0 })).toBe('PAUSE');
+    expect(barButton({ kind: 'levels', type: 'A-TYPE', level: 0, height: null, on: 'level' })).toBe('BACK');
+    expect(barButton({ kind: 'title', cursor: 0 })).toBeNull();
+  });
+
   it('says how a name is spelt, saved and skipped', () => {
-    const help = helpFor({ kind: 'nameEntry', name: '' }, 0, true, true);
+    const help = helpFor({ kind: 'nameEntry', name: '' }, 0, true, 'pad');
     expect(help).toContain('D-PAD SPELL');
     expect(help).toContain('OK SAVE');
     expect(help).toContain('BACK SKIP');
   });
 
   it('says on the results that OK chooses and BACK goes to the title', () => {
-    const help = helpFor({ kind: 'results', cursor: 0, rank: -1 }, 0, true, true);
+    const help = helpFor({ kind: 'results', cursor: 0, rank: -1 }, 0, true, 'pad');
     expect(help).toContain('OK SELECT');
     expect(help).toContain('BACK TITLE');
   });
@@ -276,7 +295,8 @@ describe('help bar by touch', () => {
   it('asks for a tap once focus has gone', () => {
     expect(TOUCH_FOCUS_HINT).toBe('TAP HERE TO PLAY');
     for (const screen of screens) {
-      expect(helpFor(screen, 0, false, true)).toBe(TOUCH_FOCUS_HINT);
+      expect(helpFor(screen, 0, false, 'pad')).toBe(TOUCH_FOCUS_HINT);
+      expect(helpFor(screen, 0, false, 'fingers')).toBe(TOUCH_FOCUS_HINT);
     }
   });
 });

@@ -40,6 +40,9 @@ export type Screen =
     }
   | { readonly kind: 'results'; readonly cursor: number; readonly rank: number };
 
+/** What the game is being played with: a keyboard, a host's touch pad, or fingers on the screen itself. */
+export type PlayedWith = 'keys' | 'pad' | 'fingers';
+
 /** How long READY and then GO! are up before a game starts. */
 export const READY_MS = 700;
 export const GO_MS = 500;

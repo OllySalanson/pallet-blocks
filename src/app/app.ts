@@ -3,12 +3,13 @@ import { Sfx, type SoundName } from '../audio/sfx';
 import { Speaker } from '../audio/speaker';
 import { ROCKET_TUNE, TUNES, WINNING_TUNE, type MusicType } from '../audio/tunes';
 import { VISIBLE_ROWS } from '../core/board';
-import { Game, type GameEvent, type LockResult } from '../core/game';
+import { Game, type GameAction, type GameEvent, type LockResult } from '../core/game';
 import { seededRandom } from '../core/random';
 import { RULES, type GameType } from '../core/rules';
 import { FourRowsFlash } from '../render/fourRowsFlash';
 import { loadGameFont, PixelFont } from '../render/pixelFont';
 import {
+  CELL,
   SCREEN_HEIGHT,
   SCREEN_WIDTH,
   SceneRenderer,
@@ -19,10 +20,13 @@ import {
   type ShownBanner,
 } from '../render/scene';
 import { LETTERBOX } from '../render/palette';
+import type { Target } from '../render/targets';
 import { bannerForLevel, bannerForLock, describeLock, type Banner } from './callouts';
 import { borrowElement } from './borrow';
 import { advance, frameDelta } from './clock';
+import { NameField } from './nameField';
 import { spell } from './spell';
+import { slideFor, Swipes, type Gesture } from './swipes';
 import {
   LocalScores,
   NAME_MAX_LENGTH,
@@ -73,6 +77,7 @@ import {
   stepMusicType,
   titleItemsFor,
   type GridGame,
+  type PlayedWith,
   type Screen,
   type TitleItem,
 } from './screens';
@@ -215,6 +220,11 @@ export class PalletBlocksApp {
   private reported = false;
   private lastName = '';
   private touch: boolean;
+  /** Whether the last thing used was a finger on the screen, rather than a key. */
+  private fingers = window.matchMedia('(pointer: coarse)').matches;
+  /** The fingers on the screen. */
+  private readonly swipes = new Map<number, Swipes>();
+  private nameField: NameField | null = null;
 
   private callout: Callout | null = null;
   private banner: ShownBanner | null = null;
@@ -286,6 +296,9 @@ export class PalletBlocksApp {
     root.addEventListener('keydown', this.onKeyDown);
     root.addEventListener('keyup', this.onKeyUp);
     root.addEventListener('pointerdown', this.onPointerDown);
+    root.addEventListener('pointermove', this.onPointerMove);
+    root.addEventListener('pointerup', this.onPointerUp);
+    root.addEventListener('pointercancel', this.onPointerCancel);
     root.addEventListener('focusout', this.onFocusOut);
     document.addEventListener('visibilitychange', this.onVisibilityChange);
 
@@ -326,6 +339,15 @@ export class PalletBlocksApp {
       this.fresh.clear();
     }
     this.current = next;
+    if (next.kind !== 'nameEntry' && this.nameField) {
+      // Focus comes back before the box goes, or losing it would pause the game.
+      const field = this.nameField;
+      this.nameField = null;
+      if (field.element === document.activeElement) {
+        this.focus();
+      }
+      field.remove();
+    }
   }
 
   // --- Public controls ---------------------------------------------------------
@@ -370,6 +392,10 @@ export class PalletBlocksApp {
     this.root.removeEventListener('keydown', this.onKeyDown);
     this.root.removeEventListener('keyup', this.onKeyUp);
     this.root.removeEventListener('pointerdown', this.onPointerDown);
+    this.root.removeEventListener('pointermove', this.onPointerMove);
+    this.root.removeEventListener('pointerup', this.onPointerUp);
+    this.root.removeEventListener('pointercancel', this.onPointerCancel);
+    this.nameField?.remove();
     this.root.removeEventListener('focusout', this.onFocusOut);
     document.removeEventListener('visibilitychange', this.onVisibilityChange);
     window.removeEventListener('resize', this.onWindowResize);
@@ -468,7 +494,7 @@ export class PalletBlocksApp {
       effectsMs: this.effectsMs,
       muted: this.sound.muted,
       focused: this.root.contains(document.activeElement),
-      touch: this.touch,
+      playedWith: this.playedWith,
       white: this.isWhite(),
       playerName: this.options.playerName ? cleanName(this.options.playerName) : null,
       titleItems: this.titleItems().map((item) => this.titleItem(item)),
@@ -485,6 +511,7 @@ export class PalletBlocksApp {
     const ctx = this.displayCtx;
     ctx.imageSmoothingEnabled = false;
     ctx.drawImage(this.buffer, 0, 0, this.display.width, this.display.height);
+    this.showNameField();
   }
 
   // --- Game events -------------------------------------------------------------
@@ -707,6 +734,11 @@ export class PalletBlocksApp {
       this.screen = { kind: 'rocket', size, elapsedMs: 0 };
       this.inputGuardUntil = this.nowMs + AFTER_GAME_INPUT_GUARD_MS;
     }
+  }
+
+  private leaveRocket(): void {
+    this.sfx.endRoar();
+    this.finishGame();
   }
 
   /** The rocket's smoke, then its engine, then its tune, which goes on until the title. */
@@ -939,27 +971,26 @@ export class PalletBlocksApp {
       } else {
         this.toTitle();
       }
-    } else if (on === 'level') {
-      this.chooseOnGrid(this.gridLevels[type], moveOnGrid(this.gridLevels[type], key), (level) => {
-        this.gridLevels[type] = level;
-        writeString(GRID_LEVEL_KEYS[type], String(level));
-        this.screen = this.levels(type, on);
-      });
     } else {
-      this.chooseOnGrid(this.height, moveOnGrid(this.height, key, HEIGHT_COLUMNS, GRID_HEIGHTS), (to) => {
-        this.height = to;
-        writeString(HEIGHT_KEY, String(to));
-        this.screen = this.levels(type, on);
-      });
+      const from = on === 'level' ? this.gridLevels[type] : this.height;
+      const to = on === 'level' ? moveOnGrid(from, key) : moveOnGrid(from, key, HEIGHT_COLUMNS, GRID_HEIGHTS);
+      if (to !== from) {
+        this.chooseOnGrid(on, type, to);
+      }
     }
   }
 
-  private chooseOnGrid(from: number, to: number, choose: (to: number) => void): void {
-    if (to !== from) {
-      choose(to);
-      this.showScores();
-      this.sfx.play('menuMove');
+  private chooseOnGrid(on: 'level' | 'height', type: GridGame, at: number): void {
+    if (on === 'level') {
+      this.gridLevels[type] = at;
+      writeString(GRID_LEVEL_KEYS[type], String(at));
+    } else {
+      this.height = at;
+      writeString(HEIGHT_KEY, String(at));
     }
+    this.screen = this.levels(type, on);
+    this.showScores();
+    this.sfx.play('menuMove');
   }
 
   /** The count after a win: the first press brings it to its end, and the next goes on. */
@@ -1012,15 +1043,48 @@ export class PalletBlocksApp {
     }
   }
 
+  private saveName({ name, again }: Extract<Screen, { kind: 'nameEntry' }>): void {
+    const final = cleanName(name);
+    this.lastName = final;
+    writeString(LAST_NAME_KEY, final);
+    this.sfx.play('menuSelect');
+    this.record(final, again);
+  }
+
+  /** For fingers, there is a box over the name to tap for the phone's keyboard. */
+  private showNameField(): void {
+    const screen = this.screen;
+    const place = this.renderer?.placeOf('name');
+    if (screen.kind !== 'nameEntry' || !place) {
+      return;
+    }
+    if (!this.nameField) {
+      this.nameField = new NameField(screen.name, (raw) => {
+        const now = this.screen;
+        if (now.kind === 'nameEntry') {
+          const name = [...raw].filter(isNameCharacter).join('').toUpperCase().trimStart();
+          this.screen = { ...now, name: name.slice(0, NAME_MAX_LENGTH) };
+          this.sfx.play('type');
+        }
+      });
+      this.root.appendChild(this.nameField.element);
+    }
+    const canvas = this.display.getBoundingClientRect();
+    const root = this.root.getBoundingClientRect();
+    const scale = canvas.width / SCREEN_WIDTH;
+    this.nameField.place({
+      x: canvas.left - root.left + place.x * scale,
+      y: canvas.top - root.top + place.y * scale,
+      width: place.width * scale,
+      height: place.height * scale,
+    });
+  }
+
   private nameKey(event: KeyboardEvent, entry: Extract<Screen, { kind: 'nameEntry' }>): boolean {
     const { name, again } = entry;
     // By touch, OK saves: there is no Enter, and no keyboard to type a space with.
     if (event.key === 'Enter' || (this.touch && event.code === 'Space')) {
-      const final = cleanName(name);
-      this.lastName = final;
-      writeString(LAST_NAME_KEY, final);
-      this.sfx.play('menuSelect');
-      this.record(final, again);
+      this.saveName(entry);
       return true;
     }
     if (event.key === 'Escape') {
@@ -1104,6 +1168,14 @@ export class PalletBlocksApp {
   private readonly onKeyDown = (event: KeyboardEvent): void => {
     // Keys pressed in the game are the game's: a host page never sees them.
     event.stopPropagation();
+    if (event.target === this.nameField?.element) {
+      // What is typed in the name's own box is its own business, but for these two.
+      if (event.key !== 'Enter' && event.key !== 'Escape') {
+        return;
+      }
+    } else {
+      this.fingers = false;
+    }
     if (isBrowserShortcut(event, this.isLive())) {
       return;
     }
@@ -1145,12 +1217,8 @@ export class PalletBlocksApp {
       }
       const action = gameActionFor(code);
       if (action) {
-        if (!event.repeat && this.acceptsGameInput()) {
-          this.game?.press(action);
-          this.handleEvents(this.game?.drainEvents() ?? []);
-        } else if (!event.repeat) {
-          // A hold or turn pressed during READY acts at GO, like one pressed during a clear.
-          this.game?.pressLater(action);
+        if (!event.repeat) {
+          this.pressInGame(action);
         }
         return true;
       }
@@ -1181,8 +1249,7 @@ export class PalletBlocksApp {
       case 'rocket': {
         const rocketKey = resultsKeyFor(code, this.touch);
         if (rocketKey === 'confirm' || rocketKey === 'back') {
-          this.sfx.endRoar();
-          this.finishGame();
+          this.leaveRocket();
         }
         break;
       }
@@ -1206,6 +1273,16 @@ export class PalletBlocksApp {
     return true;
   }
 
+  private pressInGame(action: GameAction): void {
+    if (this.acceptsGameInput()) {
+      this.game?.press(action);
+      this.handleEvents(this.game?.drainEvents() ?? []);
+    } else {
+      // A hold or turn pressed during READY acts at GO, like one pressed during a clear.
+      this.game?.pressLater(action);
+    }
+  }
+
   private readonly onKeyUp = (event: KeyboardEvent): void => {
     event.stopPropagation();
     this.held.release(event.code);
@@ -1216,10 +1293,130 @@ export class PalletBlocksApp {
     }
   };
 
-  private readonly onPointerDown = (): void => {
+  private readonly onPointerDown = (event: PointerEvent): void => {
     this.speaker.unlock();
-    this.focus();
+    // The name's own box is tapped to type in it.
+    if (event.target !== this.nameField?.element) {
+      this.focus();
+    }
+    if (event.pointerType === 'mouse') {
+      return;
+    }
+    this.fingers = true;
+    const square = (this.display.getBoundingClientRect().width / SCREEN_WIDTH) * CELL;
+    const swipes = new Swipes(slideFor(square), (gesture) => this.onGesture(gesture));
+    this.swipes.set(event.pointerId, swipes);
+    swipes.start(event.clientX, event.clientY, event.timeStamp);
   };
+
+  private readonly onPointerMove = (event: PointerEvent): void => {
+    this.swipes.get(event.pointerId)?.move(event.clientX, event.clientY, event.timeStamp);
+  };
+
+  private readonly onPointerUp = (event: PointerEvent): void => {
+    // A phone lets a page make a sound once a finger is lifted, and not before.
+    this.speaker.unlock();
+    this.swipes.get(event.pointerId)?.end(event.clientX, event.clientY, event.timeStamp);
+    this.swipes.delete(event.pointerId);
+  };
+
+  private readonly onPointerCancel = (event: PointerEvent): void => {
+    this.swipes.get(event.pointerId)?.cancel();
+    this.swipes.delete(event.pointerId);
+  };
+
+  private get playedWith(): PlayedWith {
+    return this.touch ? 'pad' : this.fingers ? 'fingers' : 'keys';
+  }
+
+  /** What a finger does: it plays the piece while there is one, and taps what is on the screen when there is not. */
+  private onGesture(gesture: Gesture): void {
+    if (gesture.type === 'faster' && !gesture.on) {
+      this.game?.release('softDrop');
+      return;
+    }
+    if (gesture.type === 'tap') {
+      const box = this.display.getBoundingClientRect();
+      const x = ((gesture.x - box.left) / box.width) * SCREEN_WIDTH;
+      const y = ((gesture.y - box.top) / box.height) * SCREEN_HEIGHT;
+      const target = this.renderer?.targetAt(x, y) ?? null;
+      if (!this.isLive()) {
+        this.onTap(target);
+      } else if (target?.kind === 'back') {
+        this.pause();
+      } else {
+        this.pressInGame(x < SCREEN_WIDTH / 2 ? 'rotateCCW' : 'rotateCW');
+      }
+      return;
+    }
+    if (!this.isLive()) {
+      return;
+    }
+    switch (gesture.type) {
+      case 'step': {
+        const action = gesture.by < 0 ? 'left' : 'right';
+        this.pressInGame(action);
+        this.game?.release(action);
+        break;
+      }
+      case 'drop':
+        this.pressInGame('hardDrop');
+        break;
+      case 'faster':
+        this.pressInGame('softDrop');
+        break;
+      case 'hold':
+        this.pressInGame('hold');
+        break;
+    }
+  }
+
+  /** A tap on a menu chooses what it is on. */
+  private onTap(target: Target | null): void {
+    const screen = this.screen;
+    if (this.nowMs < this.inputGuardUntil) {
+      return;
+    }
+    if (screen.kind === 'tally') {
+      this.tallyKey('confirm', screen.elapsedMs);
+    } else if (screen.kind === 'rocket') {
+      this.leaveRocket();
+    } else if (!target) {
+      return;
+    } else if (screen.kind === 'levels') {
+      this.tapOnGrid(target, screen);
+    } else if (screen.kind === 'nameEntry') {
+      if (target.kind === 'save') {
+        this.saveName(screen);
+      } else if (target.kind === 'skip') {
+        this.record(null, screen.again);
+      }
+    } else if (target.kind !== 'item') {
+      return;
+    } else if (screen.kind === 'title') {
+      this.screen = { kind: 'title', cursor: target.index };
+      this.titleKey('confirm', target.index);
+    } else if (screen.kind === 'paused') {
+      this.pausedKey('confirm', { ...screen, cursor: target.index });
+    } else if (screen.kind === 'results') {
+      this.resultsKey('confirm', target.index, screen.rank);
+    }
+  }
+
+  /** A tap on a number moves there, and a tap on the one it is on goes on, as confirming does. */
+  private tapOnGrid(target: Target, screen: Extract<Screen, { kind: 'levels' }>): void {
+    if (target.kind === 'back') {
+      this.levelsKey('back', screen);
+    } else if (target.kind === 'grid') {
+      const { on, at } = target;
+      const chosen = on === 'level' ? screen.level : screen.height;
+      if (on === screen.on && at === chosen) {
+        this.levelsKey('confirm', screen);
+      } else {
+        this.chooseOnGrid(on, screen.type, at);
+      }
+    }
+  }
 
   private readonly onFocusOut = (event: FocusEvent): void => {
     if (event.relatedTarget instanceof Node && this.root.contains(event.relatedTarget)) {

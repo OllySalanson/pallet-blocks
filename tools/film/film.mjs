@@ -12,8 +12,12 @@
  *   game=B-TYPE junk=5         the game to play, from the level and the height its grids are then set to
  *   width=768 height=624       the size of the page; dpr=2 for a phone's screen
  *   plan=http://...            the server to plan on, when filming an older copy
+ *   touch=1                    play with a finger, and film the whole screen with the finger shown on it;
+ *                              play=60x118 numbers=83x75,174x75 are where PLAY and a number in each grid are tapped
  *   gap=60 think=140           milliseconds between presses, and before each piece
- *   then=Escape,ArrowUp,Enter  keys to press once the last piece is down, `beat=700` apart
+ *   then=Escape,ArrowUp,Enter  keys to press once the last piece is down, `beat=700` apart. With touch=1,
+ *                              each is a tap at a place on the game's 256x208 screen, `drop`, `wait`, or a
+ *                              name to type: then=128x120,wait,drop,type:OAK
  *   after=1500                 how long to go on filming at the end
  */
 import { writeFileSync } from 'node:fs';
@@ -107,12 +111,52 @@ const TAP = `{
   };
 }`;
 
+/**
+ * Runs in the page for a film played by touch: a picture of the whole screen,
+ * the game where it is on it, and a ring wherever a finger is.
+ */
+const WHOLE_SCREEN = `{
+  const fingers = new Map();
+  for (const type of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel']) {
+    addEventListener(type, ({ pointerId, clientX, clientY }) => {
+      fingers.set(pointerId, { x: clientX, y: clientY, gone: type === 'pointerup' || type === 'pointercancel' ? performance.now() : null });
+    }, true);
+  }
+  window.filmTheScreen = () => {
+    const screen = document.createElement('canvas');
+    screen.width = innerWidth * devicePixelRatio;
+    screen.height = innerHeight * devicePixelRatio;
+    const ctx = screen.getContext('2d');
+    const draw = () => {
+      const game = document.querySelector('canvas');
+      const { left, top, width, height } = game.getBoundingClientRect();
+      ctx.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0);
+      ctx.imageSmoothingEnabled = false;
+      ctx.fillStyle = getComputedStyle(document.body).backgroundColor;
+      ctx.fillRect(0, 0, innerWidth, innerHeight);
+      ctx.drawImage(game, left, top, width, height);
+      for (const [id, { x, y, gone }] of fingers) {
+        const left = gone === null ? 1 : 1 - (performance.now() - gone) / 160;
+        if (left <= 0) { fingers.delete(id); continue; }
+        ctx.globalAlpha = left * 0.6;
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(x, y, 20, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.globalAlpha = 1;
+      }
+      requestAnimationFrame(draw);
+    };
+    draw();
+    return screen;
+  };
+}`;
+
 const planner = await openPage(options.plan ?? url);
 await planner.go();
 const turns = await planner.run(
   `import('/tools/film/player.ts').then((m) => m.plan(${seed}, ${number('pieces', 40)}, ${number('high', 15)}, ${JSON.stringify(options.game ?? 'MARATHON')}, ${number('junk', 0)}))`,
 );
-await planner.close();
 
 const page = await openPage(`${url}?seed=${seed}`);
 await page.send('Emulation.setDeviceMetricsOverride', {
@@ -121,8 +165,12 @@ await page.send('Emulation.setDeviceMetricsOverride', {
   deviceScaleFactor: number('dpr', 1),
   mobile: 'dpr' in options,
 });
+if (options.touch) {
+  await page.send('Emulation.setTouchEmulationEnabled', { enabled: true });
+}
 await page.send('Page.addScriptToEvaluateOnNewDocument', {
   source: `${TAP}
+    ${options.touch ? WHOLE_SCREEN : ''}
     // Every film is a first visit: no scores or name left from the one before.
     localStorage.clear();
     localStorage.setItem('pallet-blocks:music', ${JSON.stringify(options.music ?? 'A-TYPE')});
@@ -133,9 +181,22 @@ await page.send('Page.addScriptToEvaluateOnNewDocument', {
     localStorage.setItem('pallet-blocks:start-level', ${JSON.stringify(options.level ?? '1')});`,
 });
 await page.go();
+/** Where on the page a place on the game's own screen is. */
+const canvasBox = options.touch
+  ? await page.run(`(() => {
+      const { left, top, width } = document.querySelector('canvas').getBoundingClientRect();
+      return { left, top, scale: width / 256 };
+    })()`)
+  : null;
+/** How far a finger slides to move a piece one square. */
+const slide = options.touch
+  ? await planner.run(`import('/src/app/swipes.ts').then((m) => m.slideFor(${canvasBox.scale * 8}))`)
+  : 0;
+await planner.close();
+
 await page.run(`(async () => {
   await new AudioContext().resume();
-  const stream = document.querySelector('canvas').captureStream(60);
+  const stream = (${options.touch ? 'filmTheScreen()' : "document.querySelector('canvas')"}).captureStream(60);
   stream.addTrack(window.filmSound.stream.getAudioTracks()[0]);
   const parts = [];
   window.film = new MediaRecorder(stream, { mimeType: 'video/webm;codecs=vp8,opus', videoBitsPerSecond: 6e6 });
@@ -144,6 +205,56 @@ await page.run(`(async () => {
   window.film.start();
 })()`);
 
+const touch = (type, x, y, at = Date.now()) =>
+  page.send('Input.dispatchTouchEvent', {
+    type,
+    touchPoints: type === 'touchEnd' ? [] : [{ x, y }],
+    timestamp: at / 1000,
+  });
+/** Draws a finger from one place on the page to another, in `ms` by its own account however slow the browser is to take it. */
+const drag = async (x, y, toX, toY, ms) => {
+  const steps = Math.max(1, Math.round(ms / 16));
+  const from = Date.now();
+  await touch('touchStart', x, y, from);
+  for (let step = 1; step <= steps; step += 1) {
+    await sleep(ms / steps);
+    const share = step / steps;
+    await touch('touchMove', x + (toX - x) * share, y + (toY - y) * share, from + ms * share);
+  }
+  await touch('touchEnd', toX, toY, from + ms + 1);
+};
+const tap = async (x, y) => {
+  await touch('touchStart', x, y);
+  await sleep(45);
+  await touch('touchEnd');
+};
+const tapGame = (x, y) => tap(canvasBox.left + x * canvasBox.scale, canvasBox.top + y * canvasBox.scale);
+
+/** A piece's keys as a player with one finger would do them: a run of moves is one slide. */
+const playByTouch = async (keys) => {
+  const wide = number('width', 768);
+  const middle = number('height', 624) * 0.6;
+  for (let i = 0; i < keys.length; i += 1) {
+    const key = keys[i];
+    if (key === 'ArrowLeft' || key === 'ArrowRight') {
+      let run = 1;
+      while (keys[i + run] === key) run += 1;
+      i += run - 1;
+      const by = (key === 'ArrowLeft' ? -1 : 1) * (run + 0.25) * slide;
+      await drag(wide / 2 - by / 2, middle, wide / 2 + by / 2, middle, 60 + run * 30);
+    } else if (key === 'KeyX' || key === 'ArrowUp') {
+      await tap(wide * 0.8, middle);
+    } else if (key === 'KeyZ') {
+      await tap(wide * 0.2, middle);
+    } else if (key === 'KeyC') {
+      await drag(wide / 2, middle, wide / 2, middle - 90, 90);
+    } else {
+      await drag(wide / 2, middle, wide / 2, middle + 110, 90);
+    }
+    await sleep(number('gap', 60));
+  }
+};
+
 const press = async (code) => {
   const letter = code.slice(3);
   const [key, windowsVirtualKeyCode] = KEYS[code] ?? [letter.toLowerCase(), letter.charCodeAt(0)];
@@ -151,26 +262,50 @@ const press = async (code) => {
   await sleep(25);
   await page.send('Input.dispatchKeyEvent', { type: 'keyUp', code, key, windowsVirtualKeyCode });
 };
+const grids = { 'A-TYPE': 1, 'B-TYPE': 2 }[options.game] ?? 0;
 await sleep(number('title', 1200));
-await press('Enter');
-// The levels come up first, and then the heights.
-for (let grids = { 'A-TYPE': 1, 'B-TYPE': 2 }[options.game] ?? 0; grids > 0; grids -= 1) {
-  await sleep(number('title', 1200));
+if (options.touch) {
+  // PLAY, then the number each grid is already on.
+  for (const target of [options.play, ...(options.numbers?.split(',') ?? [])].slice(0, grids + 1)) {
+    await tapGame(...target.split('x').map(Number));
+    await sleep(number('title', 1200));
+  }
+} else {
   await press('Enter');
+  // The levels come up first, and then the heights.
+  for (let left = grids; left > 0; left -= 1) {
+    await sleep(number('title', 1200));
+    await press('Enter');
+  }
 }
 await sleep(1350);
 for (const turn of turns) {
   await sleep(number('think', 140));
-  for (const code of turn.keys) {
-    await press(code);
-    await sleep(number('gap', 60) - 25);
+  if (options.touch) {
+    await playByTouch(turn.keys);
+  } else {
+    for (const code of turn.keys) {
+      await press(code);
+      await sleep(number('gap', 60) - 25);
+    }
   }
   // Moves made while rows go would be lost.
   await sleep(turn.stopMs && turn.stopMs + 20);
 }
-for (const code of options.then?.split(',') ?? []) {
+for (const next of options.then?.split(',') ?? []) {
   await sleep(number('beat', 700));
-  await press(code);
+  if (!options.touch) {
+    await press(next);
+  } else if (next === 'drop') {
+    await playByTouch(['Space']);
+  } else if (next.startsWith('type:')) {
+    for (const text of next.slice('type:'.length)) {
+      await page.send('Input.insertText', { text });
+      await sleep(180);
+    }
+  } else if (next !== 'wait') {
+    await tapGame(...next.split('x').map(Number));
+  }
 }
 await sleep(number('after', 1500));
 
