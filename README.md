@@ -43,6 +43,30 @@ stack reaches the top.
   is busy and drawing few frames. You can start on any level from 1 to 15, and
   the game remembers the one you picked for next time.
 
+### The two games
+
+GAME on the title chooses between them, and the choice is kept in this browser.
+A piece handles the same in both.
+
+- **MARATHON** is the long game as it is played today, and everything above is
+  about it.
+- **A-TYPE** is the long game of the 1989 handheld: its speeds, its points, its
+  long proud stop when rows go, and its levels, 0 to 9, on a grid of their own
+  after PLAY. Each level keeps its own three best scores.
+
+|                        | MARATHON                              | A-TYPE                                                                         |
+| ---------------------- | ------------------------------------- | ------------------------------------------------------------------------------ |
+| Levels to start on     | 1 to 15                               | 0 to 9                                                                         |
+| One row falls in       | 1000 ms on level 1, 64 ms on level 10 | 887 ms on level 0, 184 ms on level 9, and never faster than 50 ms, on level 20 |
+| The next level comes   | Every 10 rows                         | Every 10 rows, but started on level 5 the first comes at 60                    |
+| 1 / 2 / 3 / 4 rows pay | 100 / 300 / 500 / 800 x the level     | 40 / 100 / 300 / 1200 x one more than the level                                |
+| Spins, combos and such | Paid as below                         | Nothing over, and nothing said                                                 |
+| Soft drop / hard drop  | 1 / 2 per row                         | 1 / 1 per row                                                                  |
+| The stop when rows go  | 340 to 500 ms                         | 1557 ms: they flash three times and go, and the rows above land with a thud    |
+| Most points            | No limit                              | 999,999                                                                        |
+
+`src/core/rules.ts` holds all of it.
+
 ### Music
 
 A tune plays the whole time, and MUSIC on the title chooses it. Moving onto one
@@ -66,7 +90,8 @@ The composers' notes are nobody's property; the settings, in
 
 ### Scoring
 
-Points for a clear, and the bonuses on it, are multiplied by your current level.
+These are MARATHON's. Points for a clear, and the bonuses on it, are multiplied
+by your current level.
 
 | Clear                                                                      | Points                                  |
 | -------------------------------------------------------------------------- | --------------------------------------- |
@@ -111,7 +136,8 @@ comes back through READY and GO! before the piece moves again.
 QUIT and RESTART keep the score. They end the game as losing does, with a name
 for the board if it earned one, and RESTART then starts the next.
 
-High scores are kept in this browser (top 10). When a score makes the table you
+High scores are kept in this browser: the top 10 for MARATHON, and the top
+three on each level for A-TYPE. When a score makes the table you
 are asked for a name: Enter saves it, Esc skips and the score is not kept.
 
 ## Embedding
@@ -158,10 +184,10 @@ hosts that want to size a frame to fit, for example 768x624 for 3x.
 | Option            | Type                                                | What it does                                                                                                                                                                                                                                                 |
 | ----------------- | --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `playerName`      | `string`                                            | Who is playing. Shown in the title bar; scores are recorded under this name and nobody is asked to type one. Cleaned to capitals, digits and `.!?'-`, at most 10 characters.                                                                                 |
-| `onGameOver`      | `(result: GameOverResult) => void \| Promise<void>` | Called once at the end of every game, after any name entry. A game left by QUIT or RESTART has ended too, unless nothing was scored.                                                                                                                         |
-| `loadLeaderboard` | `() => Promise<{ name: string; score: number }[]>`  | Optional. A shared leaderboard to show on the title and results screens in place of this browser's own high scores. Called on mount, after each `onGameOver` settles (so a score you have just posted shows up, highlighted), and on returning to the title. |
+| `onGameOver`      | `(result: GameOverResult) => void \| Promise<void>` | Called once at the end of every MARATHON, after any name entry. A-TYPE's points are not the same points, so its scores stay in this browser and the host is not told of them. A game left by QUIT or RESTART has ended too, unless nothing was scored.       |
+| `loadLeaderboard` | `() => Promise<{ name: string; score: number }[]>`  | Optional. A shared leaderboard to show on MARATHON's title and results in place of this browser's own high scores. Called on mount, after each `onGameOver` settles (so a score you have just posted shows up, highlighted), and on returning to the title.  |
 | `onExit`          | `() => void`                                        | Optional. Adds EXIT to the title menu (Esc on the title screen does the same) so the player can leave the console.                                                                                                                                           |
-| `startLevel`      | `number`                                            | The level the menu starts on, 1 to 15. Default: the level this browser last picked, else 1.                                                                                                                                                                  |
+| `startLevel`      | `number`                                            | The level the menu starts MARATHON on, 1 to 15. Default: the level this browser last picked, else 1.                                                                                                                                                         |
 | `muted`           | `boolean`                                           | Whether the sound is off, music and all, for a host with a sound setting of its own. Given at all, the host's setting is the one that counts, and this browser's own is neither read nor kept. The player can still change it with M, or SOUND on the title. |
 | `onMutedChange`   | `(muted: boolean) => void`                          | Called when the player turns the sound off or on in the game, so the host's own setting can follow.                                                                                                                                                          |
 | `musicVolume`     | `number`                                            | How loud the tunes are, for a host with a music setting of its own: 0 is no music, 1 the level they are written at, and up to 3 louder. Sound effects are not changed by it. Default 1.                                                                      |

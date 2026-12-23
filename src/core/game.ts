@@ -2,16 +2,8 @@ import { Bag } from './bag';
 import { BOARD_HEIGHT, BOARD_WIDTH, BUFFER_ROWS, VISIBLE_ROWS, Board } from './board';
 import { BOX_SIZE, kicksFor, rotateBy, shapeOf, type PieceKind, type Rotation } from './pieces';
 import type { Random } from './random';
-import {
-  HARD_DROP_POINTS_PER_CELL,
-  SOFT_DROP_POINTS_PER_CELL,
-  TWENTY_G_MS_PER_ROW,
-  gravityMsPerRow,
-  isDifficultClear,
-  levelFor,
-  lockPoints,
-  type SpinKind,
-} from './scoring';
+import { MARATHON, type Rules } from './rules';
+import { TWENTY_G_MS_PER_ROW, isDifficultClear, type SpinKind } from './scoring';
 
 /** What the player can ask for. The keyboard layer maps keys onto these. */
 export type GameAction = 'left' | 'right' | 'softDrop' | 'hardDrop' | 'rotateCW' | 'rotateCCW' | 'hold';
@@ -50,12 +42,16 @@ export type GameEvent =
   | { readonly type: 'softDrop' }
   | { readonly type: 'hardDrop'; readonly distance: number }
   | ({ readonly type: 'lock' } & LockResult)
+  /** Part way through a stop, the rows above came down where the full ones were. */
+  | { readonly type: 'comeDown' }
   | { readonly type: 'levelUp'; readonly level: number }
   | { readonly type: 'gameOver' };
 
 export type GamePhase = 'falling' | 'clearing' | 'over';
 
 export interface GameOptions {
+  /** Which game this is. Default `MARATHON`. */
+  readonly rules?: Rules;
   readonly startLevel?: number;
   readonly random?: Random;
   /** Pieces dealt before the bag takes over. For tests and scripted scenarios. */
@@ -78,8 +74,6 @@ export interface GameOptions {
 
 export const DEFAULT_LOCK_DELAY_MS = 500;
 export const DEFAULT_MAX_LOCK_RESETS = 15;
-/** The stop when rows go, for one, two, three and four rows: the more go, the longer it is. */
-export const CLEAR_DELAYS_MS: readonly number[] = [340, 410, 475, 500];
 export const DEFAULT_DAS_MS = 167;
 export const DEFAULT_ARR_MS = 33;
 export const DEFAULT_SOFT_DROP_FACTOR = 20;
@@ -123,6 +117,7 @@ const T_FRONT_CORNERS: Readonly<Record<Rotation, readonly (readonly [number, num
  * it; and `drainEvents()` once a frame to hear what happened.
  */
 export class Game {
+  readonly rules: Rules;
   readonly board: Board;
   readonly startLevel: number;
 
@@ -143,7 +138,7 @@ export class Game {
 
   /** The most recent lock that cleared lines, for the HUD to name. */
   lastClear: LockResult | null = null;
-  /** The rows being cleared while `phase` is `clearing`. */
+  /** The rows being cleared while `phase` is `clearing`, until those above come down. */
   clearingRows: readonly number[] = [];
   clearTimerMs = 0;
 
@@ -176,7 +171,9 @@ export class Game {
   private events: GameEvent[] = [];
 
   constructor(options: GameOptions = {}) {
-    this.startLevel = Math.max(1, Math.floor(options.startLevel ?? 1));
+    this.rules = options.rules ?? MARATHON;
+    const { firstLevel } = this.rules;
+    this.startLevel = Math.max(firstLevel, Math.floor(options.startLevel ?? firstLevel));
     this.level = this.startLevel;
     this.board = options.board ?? new Board();
     this.bag = new Bag(options.random ?? Math.random);
@@ -321,6 +318,10 @@ export class Game {
 
     if (this.phase === 'clearing') {
       this.clearTimerMs -= dtMs;
+      const { comeDownAtMs } = this.rules;
+      if (comeDownAtMs !== null && this.clearDelayMs - this.clearTimerMs >= comeDownAtMs) {
+        this.comeDown();
+      }
       if (this.clearTimerMs <= 0) {
         this.finishClear();
       }
@@ -441,7 +442,7 @@ export class Game {
   }
 
   private updateGravity(dtMs: number): void {
-    const msPerRow = gravityMsPerRow(this.level);
+    const msPerRow = this.rules.msPerRow(this.level);
     const softDropping = this.heldKeys.softDrop;
     const effective = softDropping ? Math.min(msPerRow, msPerRow / this.softDropFactor) : msPerRow;
     this.gravityProgress += dtMs / effective;
@@ -454,7 +455,7 @@ export class Game {
       this.gravityProgress -= 1;
       fell = true;
       if (softDropping) {
-        this.score += SOFT_DROP_POINTS_PER_CELL;
+        this.addPoints(this.rules.softDropPoints);
       }
     }
     if (fell && softDropping) {
@@ -483,9 +484,13 @@ export class Game {
       this.piece = { ...piece, y: landing };
       this.lastMoveWasRotation = false;
     }
-    this.score += distance * HARD_DROP_POINTS_PER_CELL;
+    this.addPoints(distance * this.rules.hardDropPoints);
     this.events.push({ type: 'hardDrop', distance });
     this.lockPiece();
+  }
+
+  private addPoints(points: number): void {
+    this.score = Math.min(this.rules.mostPoints, this.score + points);
   }
 
   private hold(): void {
@@ -509,7 +514,7 @@ export class Game {
   /** The three-corner rule, with the two front corners deciding full or mini. */
   private detectSpin(): SpinKind {
     const piece = this.piece;
-    if (!piece || piece.kind !== 'T' || !this.lastMoveWasRotation) {
+    if (!this.rules.extras || !piece || piece.kind !== 'T' || !this.lastMoveWasRotation) {
       return 'none';
     }
     const filled = (cx: number, cy: number) => this.board.isBlocked(piece.x + cx, piece.y + cy);
@@ -528,6 +533,7 @@ export class Game {
     if (!piece) {
       return;
     }
+    const { extras } = this.rules;
     const spin = this.detectSpin();
     this.board.place(piece.kind, piece.rotation, piece.x, piece.y);
     this.piece = null;
@@ -538,7 +544,7 @@ export class Game {
     const lockedAboveField = this.lockedEntirelyAbove(piece);
 
     let backToBack = false;
-    if (lines > 0) {
+    if (lines > 0 && extras) {
       this.combo += 1;
       const difficult = isDifficultClear(lines, spin);
       backToBack = difficult && this.backToBackReady;
@@ -547,8 +553,8 @@ export class Game {
       this.combo = -1;
     }
 
-    const perfectClear = lines > 0 && this.isPerfectClearAfter(rows);
-    const points = lockPoints({
+    const perfectClear = extras && lines > 0 && this.isPerfectClearAfter(rows);
+    const points = this.rules.points({
       lines,
       spin,
       level: this.level,
@@ -556,7 +562,7 @@ export class Game {
       backToBack,
       perfectClear,
     });
-    this.score += points;
+    this.addPoints(points);
 
     const result: LockResult = {
       kind: piece.kind,
@@ -576,14 +582,14 @@ export class Game {
 
     if (lines > 0) {
       this.lines += lines;
-      const level = levelFor(this.startLevel, this.lines);
+      const level = this.rules.levelAfter(this.startLevel, this.lines);
       if (level > this.level) {
         this.level = level;
         this.events.push({ type: 'levelUp', level });
       }
       this.phase = 'clearing';
       this.clearingRows = rows;
-      this.clearDelayMs = this.fixedClearDelayMs ?? CLEAR_DELAYS_MS[lines - 1]!;
+      this.clearDelayMs = this.fixedClearDelayMs ?? this.rules.clearMs[lines - 1]!;
       this.clearTimerMs = this.clearDelayMs;
       if (this.clearDelayMs <= 0) {
         this.finishClear();
@@ -598,9 +604,20 @@ export class Game {
     this.spawn(this.deal());
   }
 
-  private finishClear(): void {
+  /** The rows above the full ones come down. Any stop there is left is waited out. */
+  private comeDown(): void {
+    if (this.clearingRows.length === 0) {
+      return;
+    }
     this.board.removeRows(this.clearingRows);
     this.clearingRows = [];
+    if (this.clearTimerMs > 0) {
+      this.events.push({ type: 'comeDown' });
+    }
+  }
+
+  private finishClear(): void {
+    this.comeDown();
     this.phase = 'falling';
     this.spawn(this.deal());
     this.applyBufferedInput();
@@ -669,7 +686,7 @@ export class Game {
         this.lastMoveWasRotation = false;
         this.lastKickIndex = 0;
         this.events.push({ type: 'spawn', kind });
-        if (gravityMsPerRow(this.level) <= TWENTY_G_MS_PER_ROW) {
+        if (this.rules.msPerRow(this.level) <= TWENTY_G_MS_PER_ROW) {
           // At 20G the piece is never seen in the air.
           while (this.stepDown()) {
             // Fall to the stack.

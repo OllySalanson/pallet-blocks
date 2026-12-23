@@ -1,7 +1,8 @@
 import { BOARD_HEIGHT, BOARD_WIDTH } from '../../src/core/board';
-import { CLEAR_DELAYS_MS, Game, pieceCells, type ActivePiece } from '../../src/core/game';
+import { Game, pieceCells, type ActivePiece } from '../../src/core/game';
 import type { Rotation } from '../../src/core/pieces';
 import { seededRandom } from '../../src/core/random';
+import { RULES, type GameType } from '../../src/core/rules';
 
 /** One piece: its keys in order, ending in the drop, and what the drop leaves. */
 export interface Turn {
@@ -20,8 +21,9 @@ const OPEN = BOARD_WIDTH - 1;
  * a neat stack with one column open, and four rows at once down it. The stack
  * is let grow to `high` rows first, and is then brought back down.
  */
-export function plan(seed: number, pieces: number, high: number): Turn[] {
-  const game = new Game({ random: seededRandom(seed), clearDelayMs: 0 });
+export function plan(seed: number, pieces: number, high: number, type: GameType): Turn[] {
+  const rules = RULES[type];
+  const game = new Game({ rules, random: seededRandom(seed), clearDelayMs: 0 });
   const turns: Turn[] = [];
   let reached = false;
   while (turns.length < pieces && !game.isOver) {
@@ -56,7 +58,7 @@ export function plan(seed: number, pieces: number, high: number): Turn[] {
     press('Space', 'hardDrop');
     turns.push({
       keys,
-      stopMs: CLEAR_DELAYS_MS[game.lines - lines - 1] ?? 0,
+      stopMs: rules.clearMs[game.lines - lines - 1] ?? 0,
       height: game.board.stackHeight(),
     });
   }

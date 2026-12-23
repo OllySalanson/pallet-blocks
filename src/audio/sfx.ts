@@ -19,6 +19,7 @@ export type SoundName =
   | 'clear2'
   | 'clear3'
   | 'clear4'
+  | 'comeDown'
   | 'spin'
   | 'allClear'
   | 'levelUp'
@@ -86,6 +87,8 @@ const SOUNDS: Readonly<Record<SoundName, { readonly notes: readonly Note[]; read
       { at: 0.51, freq: midi(47), dur: 0.42, type: 'triangle', vol: 0.6 },
     ],
   },
+  // The rows above landing where the full ones were: a thud.
+  comeDown: { notes: [{ at: 0, freq: 150, to: 45, dur: 0.12, type: 'triangle', vol: 0.9 }], noise: 0.07 },
   spin: { notes: [{ at: 0, freq: 600, to: 2400, dur: 0.16, vol: 0.25 }] },
   allClear: { notes: arpeggio([84, 88, 91, 96, 91, 96], 0.07, 0.1) },
   // A quick climb to a held top note over a low one: unmistakably not a line clear.
