@@ -16,6 +16,7 @@ import {
   PAUSE_ITEMS,
   READY_MS,
   RESULT_ITEMS,
+  type PlayedWith,
   type Screen,
 } from '../app/screens';
 import {
@@ -43,13 +44,14 @@ import {
   type BlockTones,
 } from './palette';
 import { ROCKETS, ROCKET_COLOURS } from './rockets';
+import { targetAt, type PlacedTarget, type Target } from './targets';
 import type { PixelFont, TextStyle } from './pixelFont';
 
 /** The game's own resolution. It is drawn at this size and scaled up by whole pixels. */
 export const SCREEN_WIDTH = 256;
 export const SCREEN_HEIGHT = 208;
 
-const CELL = 8;
+export const CELL = 8;
 const BAR_HEIGHT = 16;
 
 /** The well: a cream window with a dark field inset two pixels inside its frame. */
@@ -274,8 +276,8 @@ export interface SceneState {
   readonly muted: boolean;
   /** Whether the game has keyboard focus. Without it, keys go to the host page. */
   readonly focused: boolean;
-  /** Played by a host's touch pad: the help bar names its buttons, and a name is spelt with the d-pad. */
-  readonly touch: boolean;
+  /** The help bar names what there is to press. A pad's d-pad spells a name, and fingers have buttons drawn for them. */
+  readonly playedWith: PlayedWith;
   /** Whether everything behind the pieces and the windows is white: four rows flash (`FourRowsFlash`). */
   readonly white: boolean;
   readonly playerName: string | null;
@@ -298,14 +300,27 @@ const TITLE_TEXT: TextStyle = { color: TITLE_FILL, outline: TITLE_RIM, depth: { 
 export class SceneRenderer {
   private readonly ctx: CanvasRenderingContext2D;
   private readonly font: PixelFont;
+  /** What there is to tap in the picture last drawn. */
+  private targets: PlacedTarget[] = [];
 
   constructor(ctx: CanvasRenderingContext2D, font: PixelFont) {
     this.ctx = ctx;
     this.font = font;
   }
 
+  /** What a tap at a place on the screen, in its own pixels, is on. */
+  targetAt(x: number, y: number): Target | null {
+    return targetAt(this.targets, x, y);
+  }
+
+  /** Where a thing to tap was last drawn. */
+  placeOf(kind: Target['kind']): Rect | null {
+    return this.targets.find(({ target }) => target.kind === kind) ?? null;
+  }
+
   draw(state: SceneState): void {
     const ctx = this.ctx;
+    this.targets = [];
     ctx.imageSmoothingEnabled = false;
     this.backdrop(state.white);
 
@@ -329,7 +344,7 @@ export class SceneRenderer {
     }
 
     this.titleBar(state);
-    this.helpBar(helpFor(state.screen, state.nowMs, state.focused, state.touch));
+    this.helpBar(helpFor(state.screen, state.nowMs, state.focused, state.playedWith));
   }
 
   // --- Chrome ----------------------------------------------------------------
@@ -356,9 +371,17 @@ export class SceneRenderer {
     ctx.fillRect(0, BAR_HEIGHT, SCREEN_WIDTH, 1);
     const textY = Math.floor((BAR_HEIGHT - this.font.capHeight) / 2);
     this.text('PALLET BLOCKS', 6, textY, { color: GOLD });
-    const right = [state.playerName, state.muted ? 'SOUND OFF' : null].filter(Boolean).join('  ');
-    if (right) {
-      this.text(right, SCREEN_WIDTH - 6, textY, { color: BAR_MUTED, align: 'right' });
+    let right = SCREEN_WIDTH - 6;
+    const button = state.playedWith === 'fingers' ? barButton(state.screen) : null;
+    if (button) {
+      const width = this.font.measure(button);
+      this.text(button, right, textY, { color: BAR_TEXT, align: 'right' });
+      this.targets.push({ target: { kind: 'back' }, x: right - width, y: 0, width, height: BAR_HEIGHT });
+      right -= width + 10;
+    }
+    const told = [state.playerName, state.muted ? 'SOUND OFF' : null].filter(Boolean).join('  ');
+    if (told) {
+      this.text(told, right, textY, { color: BAR_MUTED, align: 'right' });
     }
   }
 
@@ -753,10 +776,17 @@ export class SceneRenderer {
   }
 
   private nameEntry(state: SceneState, name: string): void {
-    // Spelt by touch, the box is two rows taller and the field three lower, for
+    // Spelt with a pad, the box is two rows taller and the field three lower, for
     // an arrow over the letter and one under it with three clear rows round each.
-    const touch = state.touch;
-    const box = { x: 40, y: touch ? 53 : 54, width: SCREEN_WIDTH - 80, height: touch ? 86 : 84 };
+    // For fingers it has its two buttons under a line, as the results do.
+    const pad = state.playedWith === 'pad';
+    const fingers = state.playedWith === 'fingers';
+    const box = {
+      x: 40,
+      y: pad ? 53 : fingers ? 44 : 54,
+      width: SCREEN_WIDTH - 80,
+      height: pad ? 86 : fingers ? 104 : 84,
+    };
     this.shade();
     this.window(box);
     const centre = box.x + box.width / 2;
@@ -767,13 +797,25 @@ export class SceneRenderer {
 
     const field = {
       x: centre - NAME_FIELD_WIDTH / 2,
-      y: box.y + (touch ? 57 : 54),
+      y: box.y + (pad ? 57 : 54),
       width: NAME_FIELD_WIDTH,
       height: 18,
     };
     this.window(field, CREAM_LIT);
     const blinkOn = Math.floor(state.nowMs / 400) % 2 === 0;
-    if (touch) {
+    if (fingers) {
+      this.targets.push({ target: { kind: 'name' }, ...field });
+      this.divider(box, box.y + box.height - 23);
+      const y = box.y + box.height - 16;
+      for (const [kind, label, x] of [
+        ['save', 'SAVE', box.x + 34],
+        ['skip', 'SKIP', box.x + box.width - 34],
+      ] as const) {
+        this.text(label, x, y, { color: INK, align: 'center' });
+        this.targets.push({ target: { kind }, x: x - 24, y: y - 5, width: 48, height: 18 });
+      }
+    }
+    if (pad) {
       // Spelt with the d-pad: the letter UP and DOWN turn has an arrow over it and under it, blinking as a caret does.
       const { textX, letterX, letterWidth } = spellLine(
         centre,
@@ -953,6 +995,14 @@ export class SceneRenderer {
     RESULT_ITEMS.forEach((item, i) => {
       const x = i === 0 ? box.x + 24 : box.x + box.width - 70;
       this.text(item, x, itemY, { color: INK });
+      const width = this.font.measure(item);
+      this.targets.push({
+        target: { kind: 'item', index: i },
+        x: x - 8,
+        y: itemY - 4,
+        width: width + 12,
+        height: 16,
+      });
       if (i === cursor) {
         this.cursor(x - 7, itemY + 1);
       }
@@ -1012,10 +1062,10 @@ export class SceneRenderer {
 
     const blinkOn = Math.floor(state.nowMs / 300) % 2 === 0;
     const { levels, heights } = gridBoxes(screen.height !== null);
-    this.grid('LEVEL', levels, GRID_COLUMNS, GRID_LEVELS, screen.level, screen.on !== 'level' || blinkOn);
+    this.grid('level', levels, GRID_COLUMNS, GRID_LEVELS, screen.level, screen.on !== 'level' || blinkOn);
     if (heights && screen.height !== null) {
       const lit = screen.on !== 'height' || blinkOn;
-      this.grid('HEIGHT', heights, HEIGHT_COLUMNS, GRID_HEIGHTS, screen.height, lit);
+      this.grid('height', heights, HEIGHT_COLUMNS, GRID_HEIGHTS, screen.height, lit);
     }
 
     this.window(TOP_BOX);
@@ -1033,12 +1083,20 @@ export class SceneRenderer {
   }
 
   /** A window of numbers from 0 to choose from. The one chosen blinks while the keys are on this grid. */
-  private grid(label: string, box: Rect, columns: number, count: number, chosen: number, lit: boolean): void {
+  private grid(
+    on: 'level' | 'height',
+    box: Rect,
+    columns: number,
+    count: number,
+    chosen: number,
+    lit: boolean,
+  ): void {
     this.window(box);
-    this.heading(label, box);
+    this.heading(on.toUpperCase(), box);
     const ctx = this.ctx;
     for (let at = 0; at < count; at += 1) {
       const cell = gridCell(box, columns, at);
+      this.targets.push({ target: { kind: 'grid', on, at }, ...cell });
       ctx.fillStyle = FRAME;
       ctx.fillRect(cell.x, cell.y, cell.width, cell.height);
       ctx.fillStyle = at === chosen ? (lit ? GOLD : GOLD_WASH) : CREAM;
@@ -1072,6 +1130,13 @@ export class SceneRenderer {
 
   private menu(items: readonly MenuItem[], cursor: number, x: number, y: number, step: number): void {
     items.forEach((item, i) => {
+      this.targets.push({
+        target: { kind: 'item', index: i },
+        x: x - 8,
+        y: y + i * step - 3,
+        width: 84,
+        height: step,
+      });
       this.text(item.label, x, y + i * step, { color: INK });
       if (item.value) {
         this.text(item.value, x + MENU_VALUE_X, y + i * step, { color: INK });
@@ -1153,6 +1218,14 @@ const TOUCH_TITLE_HINTS = [
   'OK SELECT   D-PAD CHOOSE',
   'LEFT RIGHT MOVE   DOWN SOFT DROP',
   'UP TURN   OK HARD DROP   BACK PAUSE',
+] as const;
+/** And played with fingers on the screen itself. */
+const FINGERS_TITLE_HINTS = [
+  'TAP TO CHOOSE',
+  'SLIDE TO MOVE',
+  'TAP TO TURN',
+  'FLICK DOWN TO DROP',
+  'SWIPE UP TO HOLD',
 ] as const;
 const TITLE_HINT_MS = 2600;
 export const FOCUS_HINT = 'CLICK HERE TO PLAY';
@@ -1277,13 +1350,22 @@ export function formatTime(ms: number): string {
 
 /**
  * What the help bar says. Without focus no key reaches the game, so it says how
- * to get it back. Played by touch (`touch`), it names the pad's buttons, never
- * a key the player does not have.
+ * to get it back. Played with a pad it names the pad's buttons, and with fingers
+ * what they do, never a key the player does not have.
  */
-export function helpFor(screen: Screen, nowMs: number, focused: boolean, touch = false): string {
+export function helpFor(
+  screen: Screen,
+  nowMs: number,
+  focused: boolean,
+  playedWith: PlayedWith = 'keys',
+): string {
   if (!focused) {
-    return touch ? TOUCH_FOCUS_HINT : FOCUS_HINT;
+    return playedWith === 'keys' ? FOCUS_HINT : TOUCH_FOCUS_HINT;
   }
+  if (playedWith === 'fingers') {
+    return fingersHelpFor(screen, nowMs);
+  }
+  const touch = playedWith === 'pad';
   switch (screen.kind) {
     case 'title': {
       const hints = touch ? TOUCH_TITLE_HINTS : TITLE_HINTS;
@@ -1311,5 +1393,40 @@ export function helpFor(screen: Screen, nowMs: number, focused: boolean, touch =
     case 'results':
       // Esc leaves for the title from either choice, so the bar says so.
       return touch ? 'D-PAD CHOOSE   OK SELECT   BACK TITLE' : 'ARROWS CHOOSE   ENTER SELECT   ESC TITLE';
+  }
+}
+
+function fingersHelpFor(screen: Screen, nowMs: number): string {
+  switch (screen.kind) {
+    case 'title':
+      return FINGERS_TITLE_HINTS[Math.floor(nowMs / TITLE_HINT_MS) % FINGERS_TITLE_HINTS.length]!;
+    case 'levels':
+      return 'TAP TWICE TO START';
+    case 'ready':
+    case 'playing':
+      return 'TAP TURN   FLICK DROP';
+    case 'paused':
+    case 'results':
+      return 'TAP TO CHOOSE';
+    case 'toppingOut':
+      return '';
+    case 'rocket':
+    case 'tally':
+      return 'TAP FOR NEXT';
+    case 'nameEntry':
+      return 'TAP THE BOX TO TYPE';
+  }
+}
+
+/** The button in the title bar for a player with only fingers, who has no key to pause or go back with. */
+export function barButton(screen: Screen): string | null {
+  switch (screen.kind) {
+    case 'ready':
+    case 'playing':
+      return 'PAUSE';
+    case 'levels':
+      return 'BACK';
+    default:
+      return null;
   }
 }

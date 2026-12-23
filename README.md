@@ -235,8 +235,21 @@ playing. When the element loses focus the game pauses.
 
 ### Played by touch
 
-A phone has no keyboard, so a host that plays the game on a phone draws a pad
-of its own (Escape from Pallet Town's has a d-pad, OK, BACK and a HOLD button)
+Fingers on the game itself always work, on its own page and inside a host:
+
+| Finger              | In play                                        |
+| ------------------- | ---------------------------------------------- |
+| Slide left or right | The piece goes with it, a square at a time     |
+| Tap right, tap left | Turn it right, turn it left                    |
+| Flick down          | Drop                                           |
+| Slide down          | Bring it down faster, until the finger lets up |
+| Swipe up            | Hold                                           |
+
+Menus and grids are tapped, PAUSE and BACK are in the title bar, and tapping
+the box for a name brings up the phone's own keyboard. The gestures are read
+by `src/app/swipes.ts`.
+
+A host may also draw a pad of its own (Escape from Pallet Town's has a d-pad, OK, BACK and a HOLD button)
 and presses the game's keys from it. With `touch` on:
 
 - the help bar names those buttons (`UP TURN   OK DROP   BACK PAUSE`) rather
