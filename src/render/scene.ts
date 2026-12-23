@@ -171,6 +171,8 @@ export interface SceneState {
   readonly focused: boolean;
   /** Played by a host's touch pad: the help bar names its buttons, and a name is spelt with the d-pad. */
   readonly touch: boolean;
+  /** Whether everything behind the pieces and the windows is white: four rows flash (`FourRowsFlash`). */
+  readonly white: boolean;
   readonly playerName: string | null;
   readonly titleItems: readonly MenuItem[];
   readonly best: number;
@@ -200,7 +202,7 @@ export class SceneRenderer {
   draw(state: SceneState): void {
     const ctx = this.ctx;
     ctx.imageSmoothingEnabled = false;
-    this.backdrop();
+    this.backdrop(state.white);
 
     if (state.screen.kind === 'title') {
       this.titleScreen(state);
@@ -221,10 +223,13 @@ export class SceneRenderer {
 
   // --- Chrome ----------------------------------------------------------------
 
-  private backdrop(): void {
+  private backdrop(white: boolean): void {
     const ctx = this.ctx;
-    ctx.fillStyle = BACKDROP;
+    ctx.fillStyle = white ? CREAM_LIT : BACKDROP;
     ctx.fillRect(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT);
+    if (white) {
+      return;
+    }
     // Two-pixel bands, the way the party screens of the handheld games are never one flat colour.
     ctx.fillStyle = BACKDROP_BAND;
     for (let y = 2; y < SCREEN_HEIGHT; y += 4) {
@@ -371,7 +376,7 @@ export class SceneRenderer {
     this.window({ ...WELL_FRAME, y: WELL_FRAME.y + bump });
     const fieldY = FIELD_Y + bump;
 
-    ctx.fillStyle = WELL;
+    ctx.fillStyle = state.white ? CREAM_LIT : WELL;
     ctx.fillRect(FIELD_X, fieldY, FIELD_WIDTH, FIELD_HEIGHT);
 
     if (!piecesShown(screen)) {
@@ -379,7 +384,7 @@ export class SceneRenderer {
     }
 
     // A dot at every cell corner: enough of a grid to line up by, quiet enough to ignore.
-    ctx.fillStyle = WELL_GRID;
+    ctx.fillStyle = state.white ? CREAM_LIT : WELL_GRID;
     for (let x = 1; x < BOARD_WIDTH; x += 1) {
       for (let y = 1; y < VISIBLE_ROWS; y += 1) {
         ctx.fillRect(FIELD_X + x * CELL - 1, fieldY + y * CELL - 1, 2, 2);

@@ -5,6 +5,7 @@ import { TUNES, type MusicType } from '../audio/tunes';
 import { VISIBLE_ROWS } from '../core/board';
 import { Game, type GameEvent, type LockResult } from '../core/game';
 import { seededRandom } from '../core/random';
+import { FourRowsFlash } from '../render/fourRowsFlash';
 import { loadGameFont, PixelFont } from '../render/pixelFont';
 import {
   SCREEN_HEIGHT,
@@ -166,6 +167,9 @@ export class PalletBlocksApp {
   private readonly music: Music;
   private readonly localScores: LocalScores;
   private readonly resizeObserver: ResizeObserver | null;
+  private readonly fourRowsFlash = new FourRowsFlash();
+  /** Whether the player's own machine asks for less motion. */
+  private readonly lessMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
   /** Puts the host's element back as it was before the game was mounted. */
   private readonly giveBack: () => void;
   private renderer: SceneRenderer | null = null;
@@ -401,6 +405,17 @@ export class PalletBlocksApp {
     this.handleEvents(game.drainEvents());
   }
 
+  /** Whether the picture about to be drawn is one of four rows' flashes, for a player who has not asked for less motion. */
+  private isWhite(): boolean {
+    const game = this.game;
+    const going = game?.phase === 'clearing' ? game : null;
+    const white = this.fourRowsFlash.isWhite(
+      going?.clearingRows.length ?? 0,
+      going ? going.clearDelayMs - going.clearTimerMs : 0,
+    );
+    return white && this.screen.kind === 'playing' && !this.lessMotion.matches;
+  }
+
   private render(): void {
     const renderer = this.renderer;
     if (!renderer) {
@@ -414,6 +429,7 @@ export class PalletBlocksApp {
       muted: this.sound.muted,
       focused: this.root.contains(document.activeElement),
       touch: this.touch,
+      white: this.isWhite(),
       playerName: this.options.playerName ? cleanName(this.options.playerName) : null,
       titleItems: this.titleItems().map((item) => this.titleItem(item)),
       best: this.table[0]?.score ?? 0,
