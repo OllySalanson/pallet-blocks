@@ -1,10 +1,19 @@
 import { BOARD_WIDTH, BUFFER_ROWS, VISIBLE_ROWS, type CellValue } from '../core/board';
 import { pieceCells, type Game } from '../core/game';
 import { shapeOf, type PieceKind } from '../core/pieces';
-import { nextLevelLines } from '../core/scoring';
+import { handheldPictures } from '../core/rules';
 import type { Banner } from '../app/callouts';
-import type { ScoreEntry } from '../app/highScores';
-import { CURTAIN_ROW_MS, GO_MS, PAUSE_ITEMS, READY_MS, RESULT_ITEMS, type Screen } from '../app/screens';
+import { TOP_SIZE, type ScoreEntry } from '../app/highScores';
+import {
+  CURTAIN_ROW_MS,
+  GO_MS,
+  GRID_COLUMNS,
+  GRID_LEVELS,
+  PAUSE_ITEMS,
+  READY_MS,
+  RESULT_ITEMS,
+  type Screen,
+} from '../app/screens';
 import {
   BACKDROP,
   BACKDROP_BAND,
@@ -84,11 +93,40 @@ const CALLOUT_BOX = { x: LEFT_X, y: 129, width: COLUMN_WIDTH, height: 58 };
 const NEXT_BOX = { x: RIGHT_X, y: 21, width: COLUMN_WIDTH, height: 124 };
 const BEST_BOX = { x: RIGHT_X, y: 149, width: COLUMN_WIDTH, height: 38 };
 
+/** A-TYPE's levels, and under them the best scores of the one chosen. */
+const LEVELS_BOX = { x: 63, y: 46, width: 130, height: 64 };
+const TOP_BOX = { x: 53, y: 118, width: 150, height: 60 };
+const LEVEL_CELL = { width: 23, height: 18 };
+
+/** Where a level stands in the grid. Neighbours share the line between them. */
+export function levelCell(level: number): Rect {
+  const across = LEVEL_CELL.width - 1;
+  const down = LEVEL_CELL.height - 1;
+  const gridWidth = GRID_COLUMNS * across + 1;
+  return {
+    x: LEVELS_BOX.x + Math.floor((LEVELS_BOX.width - gridWidth) / 2) + (level % GRID_COLUMNS) * across,
+    y: LEVELS_BOX.y + 20 + Math.floor(level / GRID_COLUMNS) * down,
+    ...LEVEL_CELL,
+  };
+}
+
 /** A menu's settings stand in a column this far in from their labels. */
 const MENU_VALUE_X = 36;
 
 /** Full rows are wiped from the middle out in this long, however many go; the rest of the stop is held. */
 const WIPE_MS = 320;
+
+/** When full rows turn solid in A-TYPE, and when they come back, in the 1989 handheld's pictures: three times each. */
+const FLASH_TURNS = [2, 12, 22, 32, 42, 52].map(handheldPictures);
+const FLASH_GONE_MS = handheldPictures(62);
+
+/** How A-TYPE's full rows look `elapsedMs` into the stop: solid and back, three times over, and then gone. */
+export function flashingRows(elapsedMs: number): 'blocks' | 'solid' | 'gone' {
+  if (elapsedMs >= FLASH_GONE_MS) {
+    return 'gone';
+  }
+  return FLASH_TURNS.filter((turn) => turn <= elapsedMs).length % 2 === 1 ? 'solid' : 'blocks';
+}
 
 /** How long a callout stays up. */
 export const CALLOUT_MS = 1800;
@@ -206,6 +244,8 @@ export class SceneRenderer {
 
     if (state.screen.kind === 'title') {
       this.titleScreen(state);
+    } else if (state.screen.kind === 'levels') {
+      this.levelsScreen(state, state.screen.level);
     } else {
       this.playfield(state);
       if (state.screen.kind === 'paused') {
@@ -326,7 +366,8 @@ export class SceneRenderer {
     this.text(String(game.level), right, box.y + 35, { color: levelLit ? RED : INK, align: 'right' });
     // LINES shows the count the next level comes at, so the player can see how close it is.
     this.text('LINES', left, box.y + 46, { color: INK_SOFT });
-    const goal = `/${nextLevelLines(game.lines)}`;
+    const next = game.rules.nextLevelAt(game.startLevel, game.lines);
+    const goal = next === null ? '' : `/${next}`;
     this.text(goal, right, box.y + 46, { color: INK_SOFT, align: 'right' });
     this.text(String(game.lines), right - this.font.measure(goal) - 1, box.y + 46, {
       color: INK,
@@ -393,7 +434,9 @@ export class SceneRenderer {
 
     const curtainRows = this.curtainRows(screen);
     const clearing = game.phase === 'clearing' ? new Set(game.clearingRows) : null;
-    const clearProgress = clearing ? Math.min(1, (game.clearDelayMs - game.clearTimerMs) / WIPE_MS) : 0;
+    const clearElapsedMs = game.clearDelayMs - game.clearTimerMs;
+    const clearProgress = Math.min(1, clearElapsedMs / WIPE_MS);
+    const flashed = game.rules.clearLook === 'flash' ? flashingRows(clearElapsedMs) : null;
 
     for (let y = topRowShown(screen); y < BUFFER_ROWS + VISIBLE_ROWS; y += 1) {
       const greyed = BUFFER_ROWS + VISIBLE_ROWS - y <= curtainRows;
@@ -404,8 +447,12 @@ export class SceneRenderer {
         }
         const px = FIELD_X + x * CELL;
         const py = fieldY + rowOffset(y)!;
-        if (clearing?.has(y)) {
-          this.clearingCell(px, py, x, clearProgress, state.nowMs);
+        if (clearing?.has(y) && flashed !== 'blocks') {
+          if (flashed === 'solid') {
+            this.block(px, py, BLOCK_TONES[cell], 'flash');
+          } else if (flashed === null) {
+            this.clearingCell(px, py, x, clearProgress, state.nowMs);
+          }
           continue;
         }
         const flashing =
@@ -745,9 +792,9 @@ export class SceneRenderer {
     const tableBox = { x: 125, y: 94, width: 110, height: 92 };
     const menuHeight = 14 + state.titleItems.length * 13;
     const menuBox = {
-      x: 21,
+      x: 17,
       y: tableBox.y + Math.floor((tableBox.height - menuHeight) / 2),
-      width: 96,
+      width: 102,
       height: menuHeight,
     };
     this.window(menuBox);
@@ -777,6 +824,42 @@ export class SceneRenderer {
         },
       );
       this.text(score, columns.scoreRight, y, { color: INK, align: 'right' });
+    });
+  }
+
+  /** A-TYPE's levels, in two rows of five, over the three best scores of the one chosen. */
+  private levelsScreen(state: SceneState, chosen: number): void {
+    this.fallingDecor(state.nowMs);
+    const centre = SCREEN_WIDTH / 2;
+    this.text('A-TYPE', centre, 24, { ...TITLE_TEXT, align: 'center', scale: 2 });
+
+    this.window(LEVELS_BOX);
+    this.heading('LEVEL', LEVELS_BOX);
+    const ctx = this.ctx;
+    for (let level = 0; level < GRID_LEVELS; level += 1) {
+      const cell = levelCell(level);
+      ctx.fillStyle = FRAME;
+      ctx.fillRect(cell.x, cell.y, cell.width, cell.height);
+      const lit = level === chosen && Math.floor(state.nowMs / 300) % 2 === 0;
+      ctx.fillStyle = level === chosen ? (lit ? GOLD : GOLD_WASH) : CREAM;
+      ctx.fillRect(cell.x + 1, cell.y + 1, cell.width - 2, cell.height - 2);
+      this.text(String(level), cell.x + cell.width / 2, cell.y + (cell.height - this.font.capHeight) / 2, {
+        color: INK,
+        align: 'center',
+      });
+    }
+
+    this.window(TOP_BOX);
+    this.heading('TOP SCORES', TOP_BOX);
+    const rows = tableRows(state.table, -1, TOP_SIZE);
+    if (rows.length === 0) {
+      this.text('NO SCORES YET', centre, TOP_BOX.y + 31, { color: INK_SOFT, align: 'center' });
+    }
+    rows.forEach(({ entry, rank }, i) => {
+      const y = TOP_BOX.y + 19 + i * 12;
+      this.text(`${rank}`, TOP_BOX.x + 16, y, { color: INK_SOFT, align: 'right' });
+      this.text(entry.name, TOP_BOX.x + 22, y, { color: INK });
+      this.text(formatScore(entry.score), TOP_BOX.x + TOP_BOX.width - 8, y, { color: INK, align: 'right' });
     });
   }
 
@@ -1018,6 +1101,8 @@ export function helpFor(screen: Screen, nowMs: number, focused: boolean, touch =
       const hints = touch ? TOUCH_TITLE_HINTS : TITLE_HINTS;
       return hints[Math.floor(nowMs / TITLE_HINT_MS) % hints.length]!;
     }
+    case 'levels':
+      return touch ? 'D-PAD CHOOSE   OK START   BACK TITLE' : 'ARROWS CHOOSE   ENTER START   ESC TITLE';
     case 'ready':
     case 'playing':
       return touch ? 'UP TURN   OK DROP   BACK PAUSE' : 'Z X TURN  C HOLD  SPACE DROP  P PAUSE';

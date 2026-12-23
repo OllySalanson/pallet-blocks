@@ -20,6 +20,8 @@ import {
   TITLE_ROWS,
   topRowShown,
   TOUCH_FOCUS_HINT,
+  flashingRows,
+  levelCell,
 } from './scene';
 import type { Screen } from '../app/screens';
 
@@ -223,6 +225,7 @@ describe('help bar', () => {
 describe('help bar by touch', () => {
   const screens: Screen[] = [
     { kind: 'title', cursor: 0 },
+    { kind: 'levels', level: 0 },
     { kind: 'ready', elapsedMs: 0 },
     { kind: 'playing' },
     { kind: 'paused', cursor: 0, readyElapsedMs: null },
@@ -289,5 +292,37 @@ describe('lock delay shade', () => {
     }
     // Still clearly the piece's own colour at its darkest.
     expect(lockShade(1)).toBeLessThanOrEqual(0.5);
+  });
+});
+
+describe("A-TYPE's full rows", () => {
+  it("turn solid and come back three times, then go, at the 1989 handheld's times", () => {
+    const looks: [number, string][] = [];
+    for (let ms = 0; ms < 1557; ms += 1) {
+      const look = flashingRows(ms);
+      if (looks.at(-1)?.[1] !== look) {
+        looks.push([ms, look]);
+      }
+    }
+    expect(looks).toEqual([
+      [0, 'blocks'],
+      [34, 'solid'],
+      [201, 'blocks'],
+      [369, 'solid'],
+      [536, 'blocks'],
+      [704, 'solid'],
+      [871, 'blocks'],
+      [1039, 'gone'],
+    ]);
+  });
+});
+
+describe("A-TYPE's grid of levels", () => {
+  it('stands in two rows of five, 0 to 4 over 5 to 9', () => {
+    const cells = Array.from({ length: 10 }, (_, level) => levelCell(level));
+    expect(new Set(cells.slice(0, 5).map(({ y }) => y)).size).toBe(1);
+    expect(cells.slice(5).map(({ x }) => x)).toEqual(cells.slice(0, 5).map(({ x }) => x));
+    expect(cells[5]!.y).toBeGreaterThan(cells[0]!.y);
+    expect(cells[1]!.x).toBe(cells[0]!.x + cells[0]!.width - 1);
   });
 });

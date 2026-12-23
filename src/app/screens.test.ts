@@ -3,14 +3,20 @@ import { CALLOUT_MS } from '../render/scene';
 import {
   MAX_START_LEVEL,
   READY_MS,
+  initialGameType,
+  initialGridLevel,
   initialMusicType,
   initialStartLevel,
+  moveOnGrid,
+  nextGameType,
   nextMusicType,
   pauseOver,
   hasScoreToKeep,
   resumeFrom,
   stepEffectsClock,
+  stepGameType,
   stepMusicType,
+  titleItemsFor,
   type Screen,
 } from './screens';
 
@@ -123,5 +129,61 @@ describe('QUIT and RESTART', () => {
     expect(hasScoreToKeep(19_964)).toBe(true);
     expect(hasScoreToKeep(1)).toBe(true);
     expect(hasScoreToKeep(0)).toBe(false);
+  });
+});
+
+describe('choosing the game', () => {
+  it('opens on the long game, or the one this browser last picked', () => {
+    expect(initialGameType(null)).toBe('MARATHON');
+    expect(initialGameType('A-TYPE')).toBe('A-TYPE');
+    expect(initialGameType('nonsense')).toBe('MARATHON');
+  });
+
+  it('stops at both ends of the list with the arrows, and goes round with ENTER', () => {
+    expect(stepGameType('MARATHON', -1)).toBe('MARATHON');
+    expect(stepGameType('MARATHON', 1)).toBe('A-TYPE');
+    expect(stepGameType('A-TYPE', 1)).toBe('A-TYPE');
+    expect(nextGameType('A-TYPE')).toBe('MARATHON');
+  });
+
+  it("puts PLAY first, and leaves A-TYPE's level for its own screen", () => {
+    expect(titleItemsFor('MARATHON', true)).toEqual(['play', 'game', 'level', 'music', 'sound', 'exit']);
+    expect(titleItemsFor('A-TYPE', false)).toEqual(['play', 'game', 'music', 'sound']);
+  });
+
+  it('keeps GAME in one place whichever game is chosen, so the cursor stays on it', () => {
+    expect(titleItemsFor('A-TYPE', true).indexOf('game')).toBe(
+      titleItemsFor('MARATHON', true).indexOf('game'),
+    );
+  });
+});
+
+describe("A-TYPE's grid of levels", () => {
+  it('moves along the numbers and from one row into the next', () => {
+    expect(moveOnGrid(3, 'right')).toBe(4);
+    expect(moveOnGrid(4, 'right')).toBe(5);
+    expect(moveOnGrid(5, 'left')).toBe(4);
+  });
+
+  it('moves between the two rows of five', () => {
+    expect(moveOnGrid(2, 'down')).toBe(7);
+    expect(moveOnGrid(7, 'up')).toBe(2);
+  });
+
+  it('goes nowhere off its edges', () => {
+    expect([
+      moveOnGrid(0, 'left'),
+      moveOnGrid(9, 'right'),
+      moveOnGrid(4, 'up'),
+      moveOnGrid(5, 'down'),
+    ]).toEqual([0, 9, 4, 5]);
+  });
+
+  it('opens on the level this browser last picked, else 0', () => {
+    expect(initialGridLevel(null)).toBe(0);
+    expect(initialGridLevel('7')).toBe(7);
+    for (const saved of ['', '10', '-1', '2.5', 'x']) {
+      expect(initialGridLevel(saved)).toBe(0);
+    }
   });
 });

@@ -1,8 +1,12 @@
 import { MUSIC_TYPES, type MusicType } from '../audio/tunes';
+import { GAME_TYPES, type GameType } from '../core/rules';
+import type { MenuKey } from './keys';
 
 /** Where the game is: which screen is up, and that screen's own state. */
 export type Screen =
   | { readonly kind: 'title'; readonly cursor: number }
+  /** A-TYPE's levels to choose from, and the three best scores of the one chosen. */
+  | { readonly kind: 'levels'; readonly level: number }
   | { readonly kind: 'ready'; readonly elapsedMs: number }
   | { readonly kind: 'playing' }
   | {
@@ -27,11 +31,51 @@ export const GO_MS = 500;
 export const CURTAIN_ROW_MS = 40;
 export const CURTAIN_HOLD_MS = 600;
 
-export type TitleItem = 'play' | 'level' | 'music' | 'sound' | 'exit';
+export type TitleItem = 'play' | 'game' | 'level' | 'music' | 'sound' | 'exit';
 export const PAUSE_ITEMS = ['RESUME', 'RESTART', 'QUIT'] as const;
 export const RESULT_ITEMS = ['PLAY AGAIN', 'TITLE'] as const;
 
 export const MAX_START_LEVEL = 15;
+
+/** A-TYPE's levels stand in two rows of five, 0 to 9. */
+export const GRID_COLUMNS = 5;
+export const GRID_LEVELS = 10;
+
+/** What the title offers. A-TYPE's level is chosen after PLAY, on a screen of its own. */
+export function titleItemsFor(type: GameType, canExit: boolean): TitleItem[] {
+  const level: TitleItem[] = type === 'MARATHON' ? ['level'] : [];
+  const exit: TitleItem[] = canExit ? ['exit'] : [];
+  return ['play', 'game', ...level, 'music', 'sound', ...exit];
+}
+
+/** The game the title opens on: the one this browser last picked, else the first. */
+export function initialGameType(saved: string | null): GameType {
+  return GAME_TYPES.find((type) => type === saved) ?? GAME_TYPES[0];
+}
+
+/** Steps the choice of game, stopping at both ends of the list as the level does. */
+export function stepGameType(type: GameType, by: number): GameType {
+  const last = GAME_TYPES.length - 1;
+  return GAME_TYPES[Math.min(last, Math.max(0, GAME_TYPES.indexOf(type) + by))]!;
+}
+
+/** The next game in the list, and the first again after the last: what confirming on GAME does. */
+export function nextGameType(type: GameType): GameType {
+  return GAME_TYPES[(GAME_TYPES.indexOf(type) + 1) % GAME_TYPES.length]!;
+}
+
+/** Moves about the grid of levels: along the numbers, from one row into the next, and between the rows. */
+export function moveOnGrid(level: number, key: MenuKey): number {
+  const by = { left: -1, right: 1, up: -GRID_COLUMNS, down: GRID_COLUMNS, confirm: 0, back: 0 }[key];
+  const next = level + by;
+  return next >= 0 && next < GRID_LEVELS ? next : level;
+}
+
+/** The level A-TYPE's grid opens on: the one this browser last picked, else 0. */
+export function initialGridLevel(saved: string | null): number {
+  const level = saved === null || saved.trim() === '' ? NaN : Number(saved);
+  return Number.isInteger(level) && level >= 0 && level < GRID_LEVELS ? level : 0;
+}
 
 /** The pause menu over a live screen, remembering a countdown it interrupted. */
 export function pauseOver(screen: Screen): Screen {

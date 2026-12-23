@@ -7,6 +7,8 @@ export interface ScoreEntry {
 }
 
 export const TABLE_SIZE = 10;
+/** A-TYPE keeps this many for each level, as the 1989 handheld did. */
+export const TOP_SIZE = 3;
 export const NAME_MAX_LENGTH = 10;
 export const STORAGE_KEY = 'pallet-blocks:high-scores:v1';
 
@@ -96,9 +98,11 @@ export function parseScores(raw: string | null): ScoreEntry[] {
 /** A table kept in the browser. Storage that is missing or refuses is treated as empty. */
 export class LocalScores {
   private readonly key: string;
+  readonly size: number;
 
-  constructor(key: string = STORAGE_KEY) {
+  constructor(key: string = STORAGE_KEY, size: number = TABLE_SIZE) {
     this.key = key;
+    this.size = size;
   }
 
   load(): ScoreEntry[] {
