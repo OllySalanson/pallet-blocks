@@ -79,7 +79,7 @@ jobs:
           cd "$RUNNER_TEMP/film"
           for film in *.webm; do
             name=${film%.webm}
-            ffmpeg -v error -y -i "$film" -r 60 -c:v libx264 -crf 24 -preset veryfast -pix_fmt yuv420p \
+            ffmpeg -v error -y -i "$film" -vf 'crop=trunc(iw/2)*2:trunc(ih/2)*2' -r 60 -c:v libx264 -crf 24 -preset veryfast -pix_fmt yuv420p \
               -c:a aac -b:a 80k -movflags +faststart "$name.mp4"
             ffmpeg -v error -y -i "$name.mp4" -vf 'fps=1/2,scale=384:-1:flags=neighbor,tile=4x3' -frames:v 1 "$name.png"
             rm "$film"

@@ -190,6 +190,11 @@ scaling too). Give the element a size; if it has no height, the game sizes
 itself from the width. `PALLET_BLOCKS_SIZE` exports the native resolution for
 hosts that want to size a frame to fit, for example 768x624 for 3x.
 
+In an element taller than it is wide, as a phone held upright is, the screen
+takes the element's own shape and fills it, with the numbers along the top and
+a well more than half as wide as the phone. It does this whenever that draws the
+game bigger than the 256x208 screen would be.
+
 | Option            | Type                                                | What it does                                                                                                                                                                                                                                                             |
 | ----------------- | --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `playerName`      | `string`                                            | Who is playing. Shown in the title bar; scores are recorded under this name and nobody is asked to type one. Cleaned to capitals, digits and `.!?'-`, at most 10 characters.                                                                                             |
@@ -291,7 +296,8 @@ The code is in three layers:
   takes `press`/`release` and `update(dtMs)` and reports what happened as
   events. Everything here is unit tested.
 - `src/render/` - the palette, the one-bit pixel font, and the scene renderer
-  that draws a frame at 256x208.
+  that draws a frame. `layout.ts` says where everything stands, at 256x208 or
+  in a phone's shape.
 - `src/app/` - screens, the keyboard, scores, scaling and the loop that ties
   them together; `src/audio/` is the sound effects and the music, which share
   one `Speaker`; `src/embed.ts` is the public API.

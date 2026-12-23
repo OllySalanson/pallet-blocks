@@ -16,8 +16,8 @@
  *                              play=60x118 numbers=83x75,174x75 are where PLAY and a number in each grid are tapped
  *   gap=60 think=140           milliseconds between presses, and before each piece
  *   then=Escape,ArrowUp,Enter  keys to press once the last piece is down, `beat=700` apart. With touch=1,
- *                              each is a tap at a place on the game's 256x208 screen, `drop`, `wait`, or a
- *                              name to type: then=128x120,wait,drop,type:OAK
+ *                              each is a tap at a place on the game's screen, 256 wide or `native`, `drop`,
+ *                              `wait`, or a name to type: then=128x120,wait,drop,type:OAK
  *   after=1500                 how long to go on filming at the end
  */
 import { writeFileSync } from 'node:fs';
@@ -185,7 +185,7 @@ await page.go();
 const canvasBox = options.touch
   ? await page.run(`(() => {
       const { left, top, width } = document.querySelector('canvas').getBoundingClientRect();
-      return { left, top, scale: width / 256 };
+      return { left, top, scale: width / ${number('native', 256)} };
     })()`)
   : null;
 /** How far a finger slides to move a piece one square. */
