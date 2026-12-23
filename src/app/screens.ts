@@ -1,10 +1,15 @@
 import { MUSIC_TYPES, type MusicType } from '../audio/tunes';
 import { GAME_TYPES, type GameType } from '../core/rules';
+import { PACES, type Winner } from '../core/versus';
 import type { MenuKey } from './keys';
 import type { RocketSize } from './rocket';
 
 /** The games whose level is chosen on a grid of its own, after PLAY. */
-export type GridGame = Exclude<GameType, 'MARATHON'>;
+export type GridGame = Exclude<GameType, 'MARATHON' | '2 PLAYER'>;
+
+/** What there is to choose for a game for two, in order: a height for each, and how fast BLUE is. */
+export const TWO_PLAYER_CHOICES = ['you', 'blue', 'pace'] as const;
+export type TwoPlayerChoice = (typeof TWO_PLAYER_CHOICES)[number];
 
 /** Where the game is: which screen is up, and that screen's own state. */
 export type Screen =
@@ -19,6 +24,8 @@ export type Screen =
       /** Which of the two grids the keys are moving on. */
       readonly on: 'level' | 'height';
     }
+  /** The game for two: what is chosen for each of `TWO_PLAYER_CHOICES`, and which the keys are on. */
+  | { readonly kind: 'twoPlayer'; readonly chosen: Chosen; readonly on: TwoPlayerChoice }
   | { readonly kind: 'ready'; readonly elapsedMs: number }
   | { readonly kind: 'playing' }
   | {
@@ -38,7 +45,17 @@ export type Screen =
       /** The game was ended by RESTART, so a new one starts once this is done with. */
       readonly again?: boolean;
     }
-  | { readonly kind: 'results'; readonly cursor: number; readonly rank: number };
+  | { readonly kind: 'results'; readonly cursor: number; readonly rank: number }
+  /** A round for two is over. After the last there is a menu, with its cursor. */
+  | {
+      readonly kind: 'round';
+      readonly winner: Winner;
+      readonly wins: { readonly you: number; readonly blue: number };
+      readonly cursor: number | null;
+      readonly elapsedMs: number;
+    };
+
+export type Chosen = Readonly<Record<TwoPlayerChoice, number>>;
 
 /** What the game is being played with: a keyboard, a host's touch pad, or fingers on the screen itself. */
 export type PlayedWith = 'keys' | 'pad' | 'fingers';
@@ -90,6 +107,17 @@ export function moveOnGrid(at: number, key: MenuKey, columns = GRID_COLUMNS, cou
   const by = { left: -1, right: 1, up: -columns, down: columns, confirm: 0, back: 0 }[key];
   const next = at + by;
   return next >= 0 && next < count ? next : at;
+}
+
+/** Moves about the grid the keys are on: one of the two of heights, or the speeds, `paceColumns` across. */
+export function moveTwoPlayer(
+  chosen: Chosen,
+  on: TwoPlayerChoice,
+  key: MenuKey,
+  paceColumns: number,
+): Chosen {
+  const [columns, count] = on === 'pace' ? [paceColumns, PACES.length] : [HEIGHT_COLUMNS, GRID_HEIGHTS];
+  return { ...chosen, [on]: moveOnGrid(chosen[on], key, columns, count) };
 }
 
 /** Where a grid opens: on the number this browser last picked, else 0. */

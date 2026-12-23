@@ -26,6 +26,9 @@ export type SoundName =
   | 'allClear'
   | 'levelUp'
   | 'gameOver'
+  | 'pushedUp'
+  | 'roundWon'
+  | 'roundLost'
   | 'menuMove'
   | 'menuSelect'
   | 'pause'
@@ -122,6 +125,10 @@ const SOUNDS: Readonly<Record<SoundName, Sound>> = {
       { at: 0.8, freq: midi(48), dur: 0.5, type: 'triangle', vol: 0.6 },
     ],
   },
+  // Something heavy shoved in from below.
+  pushedUp: { notes: [{ at: 0, freq: 70, to: 150, dur: 0.16, type: 'triangle', vol: 0.75 }], noise: 0.09 },
+  roundWon: { notes: arpeggio([67, 72, 76, 79, 76, 79, 84], 0.09, 0.1, 'square', 0.4) },
+  roundLost: { notes: arpeggio([64, 63, 62, 61, 60], 0.14, 0.13, 'square', 0.35) },
   menuMove: { notes: [{ at: 0, freq: 990, dur: 0.03, vol: 0.2 }] },
   menuSelect: { notes: arpeggio([79, 84], 0.05, 0.07, 'square', 0.3) },
   pause: { notes: arpeggio([79, 72], 0.06, 0.07, 'square', 0.3) },

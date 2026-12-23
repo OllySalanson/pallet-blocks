@@ -1,8 +1,9 @@
-import { BOARD_HEIGHT, BOARD_WIDTH, BUFFER_ROWS } from '../../src/core/board';
-import { Game } from '../../src/core/game';
-import { shapeOf, type PieceKind, type Rotation } from '../../src/core/pieces';
-import { seededRandom } from '../../src/core/random';
+import { BOARD_WIDTH, BUFFER_ROWS, VISIBLE_ROWS } from '../../src/core/board';
+import { Game, type GameAction } from '../../src/core/game';
+import { bestMove, playMove } from '../../src/core/placer';
+import { seededRandom, type Random } from '../../src/core/random';
 import { RULES, type GameType } from '../../src/core/rules';
+import { Round } from '../../src/core/versus';
 
 /** One piece: its keys in order, ending in the drop, and what the drop leaves. */
 export interface Turn {
@@ -13,8 +14,15 @@ export interface Turn {
   readonly height: number;
 }
 
-/** Four rows at once go through the last column, which is kept open for them. */
-const OPEN = BOARD_WIDTH - 1;
+/** The key for each thing a move asks for. */
+const KEYS: Partial<Record<GameAction, string>> = {
+  hold: 'KeyC',
+  rotateCW: 'KeyX',
+  rotateCCW: 'KeyZ',
+  left: 'ArrowLeft',
+  right: 'ArrowRight',
+  hardDrop: 'Space',
+};
 
 /**
  * Plays a seeded game as a good player would, and gives back its key presses:
@@ -28,34 +36,8 @@ export function plan(seed: number, pieces: number, high: number, type: GameType,
   let reached = false;
   while (turns.length < pieces && !game.isOver) {
     reached ||= game.board.stackHeight() >= high;
-    const keys: string[] = [];
-    const press = (code: string, action: Parameters<Game['press']>[0]) => {
-      keys.push(code);
-      game.press(action);
-      game.release(action);
-    };
-    const best = bestMove(game, reached);
-    if (best.hold) {
-      press('KeyC', 'hold');
-    }
-    if (best.rotation === 3) {
-      press('KeyZ', 'rotateCCW');
-    } else {
-      for (let i = 0; i < best.rotation; i += 1) {
-        press('KeyX', 'rotateCW');
-      }
-    }
-    for (let from = NaN; game.piece!.x !== best.x && game.piece!.x !== from;) {
-      // Up against the stack it goes no further, and drops where it is.
-      from = game.piece!.x;
-      if (from > best.x) {
-        press('ArrowLeft', 'left');
-      } else {
-        press('ArrowRight', 'right');
-      }
-    }
     const lines = game.lines;
-    press('Space', 'hardDrop');
+    const keys = playMove(game, bestMove(game, reached)).map((action) => KEYS[action]!);
     turns.push({
       keys,
       stopMs: rules.clearMs[game.lines - lines - 1] ?? 0,
@@ -65,115 +47,74 @@ export function plan(seed: number, pieces: number, high: number, type: GameType,
   return turns;
 }
 
-/** The well as a number to a row, a bit to a cell, from the top. */
-type Rows = readonly number[];
-const FULL = (1 << BOARD_WIDTH) - 1;
+/** The falling piece is in these rows from the top, so they say nothing of the stack. */
+const TOP_ROWS = 4;
 
-interface Move {
-  readonly hold: boolean;
-  readonly rotation: Rotation;
-  readonly x: number;
-}
+/**
+ * Plays a match for two as it goes. What BLUE sends, and when, hangs on how fast
+ * each of them is, so it cannot be planned: the well is looked at after every
+ * piece, and must be just as the rules say but for rows come up from below.
+ */
+export class Duel {
+  private readonly luck: Random;
+  private readonly yourHeight: number;
+  private readonly blueHeight: number;
+  private game!: Game;
+  private gap = 0;
 
-/** Every way a piece can be dropped into the well: the well it leaves, and how many rows go. */
-function drops(rows: Rows, kind: PieceKind): { rotation: Rotation; x: number; rows: Rows; lines: number }[] {
-  const out = [];
-  for (const rotation of [0, 1, 2, 3] as const satisfies readonly Rotation[]) {
-    const cells = shapeOf(kind, rotation);
-    for (let x = -2; x < BOARD_WIDTH; x += 1) {
-      if (cells.some(([cx]) => x + cx < 0 || x + cx >= BOARD_WIDTH)) {
-        continue;
-      }
-      const hits = (y: number) =>
-        cells.some(([cx, cy]) => y + cy >= BOARD_HEIGHT || (rows[y + cy]! >> (x + cx)) & 1);
-      let y = BUFFER_ROWS - 2;
-      if (hits(y)) {
-        continue;
-      }
-      while (!hits(y + 1)) {
-        y += 1;
-      }
-      const after = [...rows];
-      for (const [cx, cy] of cells) {
-        after[y + cy]! |= 1 << (x + cx);
-      }
-      const kept = after.filter((row) => row !== FULL);
-      const lines = after.length - kept.length;
-      out.push({ rotation, x, rows: [...Array.from({ length: lines }, () => 0), ...kept], lines });
-    }
+  constructor(seed: number, yourHeight: number, blueHeight: number) {
+    this.yourHeight = yourHeight;
+    this.blueHeight = blueHeight;
+    this.luck = seededRandom(seed);
+    this.nextRound();
   }
-  return out;
-}
 
-/** Only the best few places for a piece are looked at with the next one. */
-const LOOK_AHEAD = 8;
+  nextRound(): void {
+    const round = new Round({
+      yourHeight: this.yourHeight,
+      blueHeight: this.blueHeight,
+      pace: 0,
+      random: this.luck,
+    });
+    this.game = round.you;
+    this.gap = round.gap;
+  }
 
-/** The best place for this piece or the held one, with the piece after it in mind. */
-function bestMove(game: Game, reached: boolean): Move {
-  const rows = Array.from({ length: BOARD_HEIGHT }, (_, y) =>
-    Array.from({ length: BOARD_WIDTH }, (_unused, x) => (game.board.get(x, y) ? 1 << x : 0)).reduce(
-      (row, cell) => row | cell,
-      0,
-    ),
-  );
-  const [first, second] = game.preview;
-  const current = game.piece!.kind;
-  const choices = [
-    { hold: false, kind: current, next: first! },
-    { hold: true, kind: game.held ?? first!, next: game.held ? first! : second! },
-  ];
-  let best: Move | null = null;
-  let bestCost = Infinity;
-  for (const { hold, kind, next } of choices) {
-    const likely = drops(rows, kind)
-      .map((drop) => ({ ...drop, paid: rowsCost(drop.lines, drop.rows, reached) }))
-      .map((drop) => ({ ...drop, left: drop.paid + wellCost(drop.rows) }))
-      .sort((a, b) => a.left - b.left)
-      .slice(0, LOOK_AHEAD);
-    for (const { paid, ...drop } of likely) {
-      for (const after of drops(drop.rows, next)) {
-        const cost = paid + rowsCost(after.lines, after.rows, reached) + wellCost(after.rows);
-        if (cost < bestCost) {
-          best = { hold, rotation: drop.rotation, x: drop.x };
-          bestCost = cost;
-        }
+  /** The keys for the next piece. */
+  keys(): string[] {
+    const { game } = this;
+    const keys = playMove(game, bestMove(game)).map((action) => KEYS[action]!);
+    while (game.phase === 'clearing') {
+      game.update(1);
+    }
+    return keys;
+  }
+
+  /**
+   * How many rows have come up, by the filled squares now `seen` in the well,
+   * or null until they are as they should be and the next piece is out: full
+   * rows are gone some while before it is, and keys pressed then are lost.
+   */
+  follow(seen: readonly string[]): number | null {
+    const { board } = this.game;
+    const filled = (x: number, y: number) =>
+      y < VISIBLE_ROWS ? board.isBlocked(x, y + BUFFER_ROWS) : x !== this.gap;
+    for (let up = 0; up <= VISIBLE_ROWS; up += 1) {
+      const same = seen.every(
+        (row, y) =>
+          y < TOP_ROWS ||
+          Array.from({ length: BOARD_WIDTH }, (_, x) => x).every(
+            (x) => (row[x] === '#') === filled(x, y + up),
+          ),
+      );
+      const dealt = seen
+        .slice(0, TOP_ROWS)
+        .some((row, y) => [...row].some((square, x) => square === '#' && !filled(x, y + up)));
+      if (same && dealt) {
+        board.pushUp(up, this.gap);
+        return up;
       }
     }
+    return null;
   }
-  return best ?? { hold: false, rotation: 0, x: game.piece!.x };
-}
-
-const heightOf = (rows: Rows): number => {
-  const top = rows.findIndex((row) => row !== 0);
-  return top < 0 ? 0 : rows.length - top;
-};
-
-/** Four rows at once are what it plays for, once it is high enough. Fewer are a waste, unless it is in trouble. */
-function rowsCost(lines: number, rows: Rows, reached: boolean): number {
-  if (lines === 0) {
-    return 0;
-  }
-  const trouble = heightOf(rows) > 12;
-  if (lines === 4) {
-    return reached || trouble ? -400 : 400;
-  }
-  return trouble ? -20 * lines : 45 * lines;
-}
-
-/** How bad a well is to be left with: its holes, its bumps, its height, and blocks in the column kept open. */
-function wellCost(rows: Rows): number {
-  const heights = Array.from({ length: BOARD_WIDTH }, () => 0);
-  let holes = 0;
-  rows.forEach((row, y) => {
-    for (let x = 0; x < BOARD_WIDTH; x += 1) {
-      if ((row >> x) & 1) {
-        heights[x] ||= BOARD_HEIGHT - y;
-      } else if (heights[x]! > 0) {
-        holes += 1;
-      }
-    }
-  });
-  const stack = heights.slice(0, OPEN);
-  const bumps = stack.slice(1).reduce((sum, height, i) => sum + Math.abs(height - stack[i]!) ** 1.5, 0);
-  return holes * 45 + bumps * 2 + Math.max(0, Math.max(...stack) - 9) * 12 + heights[OPEN]! * 25;
 }

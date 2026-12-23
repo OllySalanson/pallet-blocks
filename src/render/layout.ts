@@ -29,6 +29,13 @@ export interface Layout {
   /** The windows at the well's sides, or null where the numbers go along the top instead, `numbersY` down. */
   readonly panels: { readonly stats: Rect; readonly callout: Rect; readonly best: Rect } | null;
   readonly numbersY: number;
+  /** Beside the well, the marks for how high the other player is. */
+  readonly marks: {
+    readonly x: number;
+    readonly foot: number;
+    readonly width: number;
+    readonly step: number;
+  };
   /** The title's lettering, one word under the other, and the room for its menu and table. */
   readonly title: { readonly y: number; readonly step: number };
   readonly menu: Rect;
@@ -44,6 +51,15 @@ export interface Layout {
   /** The same beside the heights. */
   readonly both: { readonly levels: number; readonly heights: number; readonly cell: number };
   readonly top: Rect;
+  /** What is chosen for a game for two: a grid of heights for each, and the speeds. */
+  readonly twoPlayer: {
+    readonly titleY: number;
+    readonly you: Rect;
+    readonly blue: Rect;
+    /** How wide a height's cell is. */
+    readonly cell: number;
+    readonly pace: Rect & { readonly columns: number; readonly cell: number };
+  };
   /** Where the name is asked for: its height depends on how it is put in. */
   readonly name: {
     readonly x: number;
@@ -53,6 +69,8 @@ export interface Layout {
   };
   readonly results: Rect;
   readonly tally: Rect;
+  /** Who has won a round for two. */
+  readonly round: Rect;
   /** The ground a rocket stands on. */
   readonly groundY: number;
 }
@@ -77,6 +95,7 @@ export const WIDE: Layout = {
     best: { x: RIGHT_X, y: 149, width: COLUMN_WIDTH, height: 38 },
   },
   numbersY: 0,
+  marks: { x: 81, foot: 24 + FIELD_HEIGHT, width: 3, step: CELL },
   title: { y: 26, step: 30 },
   menu: { x: 17, y: 94, width: 102, height: 92 },
   table: { x: 125, y: 94, width: 110, height: 92 },
@@ -84,9 +103,17 @@ export const WIDE: Layout = {
   levels: { width: 130, cell: 23 },
   both: { levels: 130, heights: 86, cell: 23 },
   top: { x: 53, y: 118, width: 150, height: 60 },
+  twoPlayer: {
+    titleY: 34,
+    cell: 27,
+    you: { x: 26, y: 58, width: 98, height: 64 },
+    blue: { x: 132, y: 58, width: 98, height: 64 },
+    pace: { x: 26, y: 130, width: 204, height: 47, columns: 5, cell: 40 },
+  },
   name: { x: 40, width: 176, y: 54, fingersY: 44 },
   results: { x: 28, y: 22, width: 200, height: 164 },
   tally: { x: 28, y: 22, width: 200, height: 164 },
+  round: { x: 48, y: 43, width: 160, height: 122 },
   groundY: 168,
 };
 
@@ -187,6 +214,9 @@ export function tallLayout(width: number, height: number): Layout {
   const windowWidth = Math.min(150, width - 6);
 
   const resultsWidth = Math.min(200, width - 6);
+  const pairWidth = 62;
+  const pairX = centred(width, pairWidth * 2 + 5 + SHADOW);
+  const twoY = gridTitleY + 24;
   const over = (tall: number) => ({
     x: centred(width, resultsWidth),
     y: top + centred(room, tall),
@@ -205,6 +235,8 @@ export function tallLayout(width: number, height: number): Layout {
     preview: { cell, step, top: 4 },
     panels: null,
     numbersY: playY + 3,
+    // Under HOLD, down to the foot of the well.
+    marks: { x: holdX + centred(side, 8), foot: well.y + 2 + FIELD_HEIGHT, width: 8, step: 6 },
     title: { y: titleY, step: 28 },
     menu,
     table,
@@ -217,10 +249,18 @@ export function tallLayout(width: number, height: number): Layout {
       width: windowWidth,
       height: 60,
     },
+    twoPlayer: {
+      titleY: gridTitleY,
+      cell: 20,
+      you: { x: pairX, y: twoY, width: pairWidth, height: 62 },
+      blue: { x: pairX + pairWidth + 5, y: twoY, width: pairWidth, height: 62 },
+      pace: { x: pairX, y: twoY + 62 + 7, width: pairWidth * 2 + 5, height: 62, columns: 3, cell: 41 },
+    },
     // A phone's keyboard comes up over the bottom half.
     name: { x: centred(width, windowWidth), width: windowWidth, y: top + 30, fingersY: top + 6 },
     results: over(164),
     tally: over(172),
+    round: over(122),
     groundY: bottom - 24,
   };
 }

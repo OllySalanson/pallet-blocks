@@ -1,3 +1,4 @@
+import { VISIBLE_ROWS } from './board';
 import {
   HARD_DROP_POINTS_PER_CELL,
   SOFT_DROP_POINTS_PER_CELL,
@@ -8,8 +9,8 @@ import {
   type LockScoreInput,
 } from './scoring';
 
-/** The games on the title: today's long game, and the 1989 handheld's two, the long one and the one of 25 rows. */
-export const GAME_TYPES = ['MARATHON', 'A-TYPE', 'B-TYPE'] as const;
+/** The games on the title: today's long game, and the 1989 handheld's three: the long one, the one of 25 rows, and the one for two. */
+export const GAME_TYPES = ['MARATHON', 'A-TYPE', 'B-TYPE', '2 PLAYER'] as const;
 export type GameType = (typeof GAME_TYPES)[number];
 
 /** Everything the games on the title do differently. How a piece handles is the same in all of them. */
@@ -42,6 +43,8 @@ export interface Rules {
   /** The most HEIGHT there is to choose, and how many rows of junk each one of it starts with. */
   readonly mostHeight: number;
   readonly junkRowsPerHeight: number;
+  /** A stack this many rows high is in danger, and the tune hurries. */
+  readonly dangerRows: number;
   /** Whether a rocket goes up for a great score when the game is lost. */
   readonly rockets: boolean;
 }
@@ -65,6 +68,8 @@ export const MARATHON: Rules = {
   goalLines: null,
   mostHeight: 0,
   junkRowsPerHeight: 0,
+  // The sixth row from the top.
+  dangerRows: VISIBLE_ROWS - 5,
   rockets: false,
 };
 
@@ -105,6 +110,7 @@ export const A_TYPE: Rules = {
   goalLines: null,
   mostHeight: 0,
   junkRowsPerHeight: 0,
+  dangerRows: VISIBLE_ROWS - 5,
   rockets: true,
 };
 
@@ -124,8 +130,25 @@ export const B_TYPE: Rules = {
   rockets: false,
 };
 
+/**
+ * The 1989 handheld's game for two: 30 rows win a round, if the other player
+ * has not reached the top by then. It has no score. Each picks a height to
+ * start from, as in B-TYPE.
+ */
+export const TWO_PLAYER: Rules = {
+  ...B_TYPE,
+  type: '2 PLAYER',
+  goalLines: 30,
+  points: () => 0,
+  softDropPoints: 0,
+  hardDropPoints: 0,
+  // The handheld's was 12 rows of its 18: six from the top.
+  dangerRows: VISIBLE_ROWS - 6,
+};
+
 export const RULES: Readonly<Record<GameType, Rules>> = {
   MARATHON,
   'A-TYPE': A_TYPE,
   'B-TYPE': B_TYPE,
+  '2 PLAYER': TWO_PLAYER,
 };

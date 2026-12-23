@@ -4,8 +4,9 @@ import { Speaker } from '../audio/speaker';
 import { ROCKET_TUNE, TUNES, WINNING_TUNE, type MusicType } from '../audio/tunes';
 import { VISIBLE_ROWS } from '../core/board';
 import { Game, type GameAction, type GameEvent, type LockResult } from '../core/game';
-import { seededRandom } from '../core/random';
+import { seededRandom, type Random } from '../core/random';
 import { RULES, type GameType } from '../core/rules';
+import { Match, PACES, Round, ROUNDS_TO_WIN } from '../core/versus';
 import { FourRowsFlash } from '../render/fourRowsFlash';
 import { loadGameFont, PixelFont } from '../render/pixelFont';
 import {
@@ -75,7 +76,11 @@ import {
   stepMusicType,
   titleItemsFor,
   type GridGame,
+  moveTwoPlayer,
+  TWO_PLAYER_CHOICES,
+  type Chosen,
   type PlayedWith,
+  type TwoPlayerChoice,
   type Screen,
   type TitleItem,
 } from './screens';
@@ -164,6 +169,11 @@ const GRID_LEVEL_KEYS: Readonly<Record<GridGame, string>> = {
   'B-TYPE': 'pallet-blocks:b-type-level',
 };
 const HEIGHT_KEY = 'pallet-blocks:b-type-height';
+const TWO_PLAYER_KEYS: Readonly<Record<TwoPlayerChoice, string>> = {
+  you: 'pallet-blocks:2-player-you',
+  blue: 'pallet-blocks:2-player-blue',
+  pace: 'pallet-blocks:2-player-pace',
+};
 const MUSIC_KEY = 'pallet-blocks:music';
 const LAST_NAME_KEY = 'pallet-blocks:last-name';
 const SOFT_DROP_SOUND_GAP_MS = 45;
@@ -203,6 +213,11 @@ export class PalletBlocksApp {
   /** The levels A-TYPE's and B-TYPE's grids are on, and the height B-TYPE's other one is. */
   private readonly gridLevels: Record<GridGame, number>;
   private height: number;
+  /** The heights and BLUE's speed for a game for two, the match being played, its round, and the luck they are dealt by. */
+  private chosen: Chosen;
+  private match = new Match();
+  private round: Round | null = null;
+  private luck: Random = Math.random;
   private musicType: MusicType;
   private nowMs = 0;
   /** Like `nowMs`, but stopped while paused: in-play effects are timed by it. */
@@ -248,6 +263,11 @@ export class PalletBlocksApp {
       'B-TYPE': initialOnGrid(readString(GRID_LEVEL_KEYS['B-TYPE'])),
     };
     this.height = initialOnGrid(readString(HEIGHT_KEY), GRID_HEIGHTS);
+    this.chosen = {
+      you: initialOnGrid(readString(TWO_PLAYER_KEYS.you), GRID_HEIGHTS),
+      blue: initialOnGrid(readString(TWO_PLAYER_KEYS.blue), GRID_HEIGHTS),
+      pace: initialOnGrid(readString(TWO_PLAYER_KEYS.pace), PACES.length),
+    };
     this.musicType = initialMusicType(readString(MUSIC_KEY));
     this.speaker = new Speaker();
     this.sound = new SoundSetting(this.speaker, options, {
@@ -453,6 +473,8 @@ export class PalletBlocksApp {
       if (elapsedMs >= ROCKET_MS) {
         this.finishGame();
       }
+    } else if (screen.kind === 'round') {
+      this.screen = { ...screen, elapsedMs: screen.elapsedMs + dt };
     } else if (screen.kind === 'tally' && this.game) {
       const elapsedMs = screen.elapsedMs + dt;
       this.screen = { kind: 'tally', elapsedMs };
@@ -467,8 +489,12 @@ export class PalletBlocksApp {
     if (!game) {
       return;
     }
-    advance(game, dt);
+    advance(this.round ?? game, dt);
     this.handleEvents(game.drainEvents());
+    // He may have won, or lost, with the player's own game still going.
+    if (this.round?.winner && !game.isOver) {
+      this.endRound();
+    }
   }
 
   /** Whether the picture about to be drawn is one of four rows' flashes, for a player who has not asked for less motion. */
@@ -490,6 +516,7 @@ export class PalletBlocksApp {
     renderer.draw({
       screen: this.screen,
       game: this.game,
+      against: this.round && { height: this.round.blue.board.stackHeight(), wins: this.match.wins },
       nowMs: this.nowMs,
       effectsMs: this.effectsMs,
       muted: this.sound.muted,
@@ -500,6 +527,7 @@ export class PalletBlocksApp {
       titleItems: this.titleItems().map((item) => this.titleItem(item)),
       best: this.table[0]?.score ?? 0,
       table: this.table,
+      forTwo: this.gameType === '2 PLAYER',
       tableTitle: this.tableTitle,
       highlight: this.screen.kind === 'results' ? this.highlight : -1,
       callout: this.callout,
@@ -552,7 +580,14 @@ export class PalletBlocksApp {
         case 'levelUp':
           levelUp = event.level;
           break;
+        case 'pushedUp':
+          this.sfx.play('pushedUp');
+          break;
         case 'won':
+          if (this.round) {
+            this.endRound();
+            break;
+          }
           this.screen = { kind: 'tally', elapsedMs: 0 };
           this.inputGuardUntil = this.nowMs + AFTER_GAME_INPUT_GUARD_MS;
           this.music.stop();
@@ -657,6 +692,8 @@ export class PalletBlocksApp {
   private get ownScores(): LocalScores {
     const key = this.options.storageKey ?? STORAGE_KEY;
     switch (this.gameType) {
+      // There is no score to keep in a game for two.
+      case '2 PLAYER':
       case 'MARATHON':
         return new LocalScores(key);
       case 'A-TYPE':
@@ -679,22 +716,49 @@ export class PalletBlocksApp {
         return `A-TYPE LEVEL ${this.gridLevels['A-TYPE']}`;
       case 'B-TYPE':
         return `LEVEL ${this.gridLevels['B-TYPE']} HEIGHT ${this.height}`;
+      case '2 PLAYER':
+        return `FIRST TO ${ROUNDS_TO_WIN}`;
     }
   }
 
   private showScores(): void {
-    this.table = this.sharedScores ?? this.ownScores.load();
+    this.table = this.gameType === '2 PLAYER' ? [] : (this.sharedScores ?? this.ownScores.load());
   }
 
   private startGame(): void {
-    const seed = this.options.seed;
-    this.game = new Game({
-      rules: RULES[this.gameType],
-      startLevel: this.gameType === 'MARATHON' ? this.startLevel : this.gridLevels[this.gameType],
-      height: this.height,
-      random: seed === undefined ? Math.random : seededRandom(seed),
+    const { seed } = this.options;
+    const type = this.gameType;
+    this.luck = seed === undefined ? Math.random : seededRandom(seed);
+    this.match = new Match();
+    if (type === '2 PLAYER') {
+      this.startRound();
+      return;
+    }
+    this.round = null;
+    this.begin(
+      new Game({
+        rules: RULES[type],
+        startLevel: type === 'MARATHON' ? this.startLevel : this.gridLevels[type],
+        height: this.height,
+        random: this.luck,
+      }),
+    );
+  }
+
+  /** The next round of a match for two. */
+  private startRound(): void {
+    this.round = new Round({
+      yourHeight: this.chosen.you,
+      blueHeight: this.chosen.blue,
+      pace: this.chosen.pace,
+      random: this.luck,
     });
-    this.game.drainEvents();
+    this.begin(this.round.you);
+  }
+
+  private begin(game: Game): void {
+    this.game = game;
+    game.drainEvents();
     this.screen = { kind: 'ready', elapsedMs: 0 };
     this.callout = null;
     this.banner = null;
@@ -706,6 +770,45 @@ export class PalletBlocksApp {
     this.reported = false;
     this.music.stop();
     this.sfx.play('ready');
+  }
+
+  /** One of the two has won, or both at once: who it was, how many rounds each has, and the menu if that was the last. */
+  private endRound(): void {
+    const winner = this.round?.winner;
+    if (!winner) {
+      return;
+    }
+    this.match.record(winner);
+    const champion = this.match.winner;
+    this.game?.releaseAll();
+    this.screen = {
+      kind: 'round',
+      winner,
+      wins: { ...this.match.wins },
+      cursor: champion ? 0 : null,
+      elapsedMs: 0,
+    };
+    this.inputGuardUntil = this.nowMs + AFTER_GAME_INPUT_GUARD_MS;
+    this.music.stop();
+    if (champion === 'you' && this.musicType !== 'OFF') {
+      this.music.play(WINNING_TUNE, true);
+    } else {
+      this.sfx.play(winner === 'you' ? 'roundWon' : 'roundLost');
+    }
+  }
+
+  /** On from a round: to the next, or after the last where its menu says. */
+  private roundKey(key: MenuKey, screen: Extract<Screen, { kind: 'round' }>): void {
+    if (screen.cursor === null) {
+      if (key === 'confirm') {
+        this.sfx.play('menuSelect');
+        this.startRound();
+      } else if (key === 'back') {
+        this.toTitle();
+      }
+    } else {
+      this.menuAfter(key, screen.cursor, (cursor) => ({ ...screen, cursor }));
+    }
   }
 
   /** The score the game leaves behind: none, for one with an end that was not reached. */
@@ -727,6 +830,10 @@ export class PalletBlocksApp {
 
   /** The well has filled up. A great score at 1989's points sends a rocket up before anything else. */
   private afterCurtain(): void {
+    if (this.round) {
+      this.endRound();
+      return;
+    }
     const size = this.game ? rocketFor(this.game.rules, this.game.score) : null;
     if (size === null) {
       this.finishGame();
@@ -851,6 +958,7 @@ export class PalletBlocksApp {
   private toTitle(): void {
     this.screen = { kind: 'title', cursor: 0 };
     this.game = null;
+    this.round = null;
     this.playTune();
     this.showScores();
     void this.refreshLeaderboard();
@@ -930,6 +1038,8 @@ export class PalletBlocksApp {
         this.sfx.play('menuSelect');
         if (this.gameType === 'MARATHON') {
           this.startGame();
+        } else if (this.gameType === '2 PLAYER') {
+          this.screen = { kind: 'twoPlayer', chosen: this.chosen, on: 'you' };
         } else {
           this.screen = this.levels(this.gameType, 'level');
         }
@@ -993,6 +1103,42 @@ export class PalletBlocksApp {
     this.sfx.play('menuMove');
   }
 
+  /** A height for each of the two, and BLUE's speed, one after the other. */
+  private twoPlayerKey(key: MenuKey, { on }: Extract<Screen, { kind: 'twoPlayer' }>): void {
+    const at = TWO_PLAYER_CHOICES.indexOf(on);
+    const go = (to: number) => {
+      this.screen = { kind: 'twoPlayer', chosen: this.chosen, on: TWO_PLAYER_CHOICES[to]! };
+    };
+    if (key === 'confirm') {
+      this.sfx.play('menuSelect');
+      if (at + 1 < TWO_PLAYER_CHOICES.length) {
+        go(at + 1);
+      } else {
+        this.startGame();
+      }
+    } else if (key === 'back') {
+      if (at > 0) {
+        this.sfx.play('menuMove');
+        go(at - 1);
+      } else {
+        this.toTitle();
+      }
+    } else {
+      this.chooseTwoPlayer(on, moveTwoPlayer(this.chosen, on, key, this.layout.twoPlayer.pace.columns));
+    }
+  }
+
+  private chooseTwoPlayer(on: TwoPlayerChoice, chosen: Chosen): void {
+    const now = this.screen;
+    if (chosen[on] === this.chosen[on] && now.kind === 'twoPlayer' && now.on === on) {
+      return;
+    }
+    this.chosen = chosen;
+    writeString(TWO_PLAYER_KEYS[on], String(chosen[on]));
+    this.screen = { kind: 'twoPlayer', chosen, on };
+    this.sfx.play('menuMove');
+  }
+
   /** The count after a win: the first press brings it to its end, and the next goes on. */
   private tallyKey(key: MenuKey, elapsedMs: number): void {
     if (!this.game || (key !== 'confirm' && key !== 'back')) {
@@ -1026,10 +1172,11 @@ export class PalletBlocksApp {
     }
   }
 
-  private resultsKey(key: MenuKey, cursor: number, rank: number): void {
+  /** PLAY AGAIN or TITLE, once it is all over. */
+  private menuAfter(key: MenuKey, cursor: number, at: (cursor: number) => Screen): void {
     if (key === 'left' || key === 'right' || key === 'up' || key === 'down') {
       const by = key === 'left' || key === 'up' ? -1 : 1;
-      this.screen = { kind: 'results', cursor: moveCursor(cursor, by, RESULT_ITEMS.length), rank };
+      this.screen = at(moveCursor(cursor, by, RESULT_ITEMS.length));
       this.sfx.play('menuMove');
     } else if (key === 'confirm') {
       this.sfx.play('menuSelect');
@@ -1260,10 +1407,20 @@ export class PalletBlocksApp {
         }
         break;
       }
+      case 'twoPlayer':
+        this.twoPlayerKey(key, screen);
+        break;
+      case 'round': {
+        const roundKey = resultsKeyFor(code, this.touch);
+        if (roundKey) {
+          this.roundKey(roundKey, screen);
+        }
+        break;
+      }
       case 'results': {
         const resultsKey = resultsKeyFor(code, this.touch);
         if (resultsKey) {
-          this.resultsKey(resultsKey, screen.cursor, screen.rank);
+          this.menuAfter(resultsKey, screen.cursor, (cursor) => ({ ...screen, cursor }));
         }
         break;
       }
@@ -1379,12 +1536,16 @@ export class PalletBlocksApp {
     }
     if (screen.kind === 'tally') {
       this.tallyKey('confirm', screen.elapsedMs);
+    } else if (screen.kind === 'round' && screen.cursor === null) {
+      this.roundKey('confirm', screen);
     } else if (screen.kind === 'rocket') {
       this.leaveRocket();
     } else if (!target) {
       return;
     } else if (screen.kind === 'levels') {
       this.tapOnGrid(target, screen);
+    } else if (screen.kind === 'twoPlayer') {
+      this.tapTwoPlayer(target, screen);
     } else if (screen.kind === 'nameEntry') {
       if (target.kind === 'save') {
         this.saveName(screen);
@@ -1399,7 +1560,22 @@ export class PalletBlocksApp {
     } else if (screen.kind === 'paused') {
       this.pausedKey('confirm', { ...screen, cursor: target.index });
     } else if (screen.kind === 'results') {
-      this.resultsKey('confirm', target.index, screen.rank);
+      this.menuAfter('confirm', target.index, (cursor) => ({ ...screen, cursor }));
+    } else if (screen.kind === 'round') {
+      this.menuAfter('confirm', target.index, (cursor) => ({ ...screen, cursor }));
+    }
+  }
+
+  private tapTwoPlayer(target: Target, screen: Extract<Screen, { kind: 'twoPlayer' }>): void {
+    if (target.kind === 'back') {
+      this.twoPlayerKey('back', screen);
+    } else if (target.kind === 'choice') {
+      const { on, at } = target;
+      if (on === screen.on && at === this.chosen[on]) {
+        this.twoPlayerKey('confirm', screen);
+      } else {
+        this.chooseTwoPlayer(on, { ...this.chosen, [on]: at });
+      }
     }
   }
 
