@@ -1,5 +1,5 @@
 import { Bag } from './bag';
-import { BOARD_HEIGHT, BOARD_WIDTH, BUFFER_ROWS, VISIBLE_ROWS, type Board } from './board';
+import { BOARD_HEIGHT, BOARD_WIDTH, BUFFER_ROWS, type Board } from './board';
 import { junkBoard } from './junk';
 import { BOX_SIZE, kicksFor, rotateBy, shapeOf, type PieceKind, type Rotation } from './pieces';
 import type { Random } from './random';
@@ -46,6 +46,8 @@ export type GameEvent =
   /** Part way through a stop, the rows above came down where the full ones were. */
   | { readonly type: 'comeDown' }
   | { readonly type: 'levelUp'; readonly level: number }
+  /** Rows the other player sent came up from below. */
+  | { readonly type: 'pushedUp'; readonly rows: number }
   /** The rows a game is won by have gone. It is over. */
   | { readonly type: 'won' }
   | { readonly type: 'gameOver' };
@@ -83,8 +85,6 @@ export const DEFAULT_DAS_MS = 167;
 export const DEFAULT_ARR_MS = 33;
 export const DEFAULT_SOFT_DROP_FACTOR = 20;
 export const PREVIEW_COUNT = 5;
-/** A stack this many rows high is in danger: it has reached the sixth row from the top. */
-export const DANGER_ROWS = VISIBLE_ROWS - 5;
 
 /** The kick that makes a mini spin count as a full one: the long vertical one. */
 const LAST_KICK_INDEX = 4;
@@ -181,6 +181,9 @@ export class Game {
   private dasTimerMs = 0;
   private arrTimerMs = 0;
 
+  private rowsToCome = 0;
+  private gap = 0;
+
   private events: GameEvent[] = [];
 
   constructor(options: GameOptions = {}) {
@@ -226,7 +229,7 @@ export class Game {
 
   /** Whether the stack is high enough for the music to hurry. The falling piece does not count. */
   get inDanger(): boolean {
-    return this.board.stackHeight() >= DANGER_ROWS;
+    return this.board.stackHeight() >= this.rules.dangerRows;
   }
 
   /**
@@ -334,6 +337,15 @@ export class Game {
     this.shiftDirection = 0;
     this.dasTimerMs = 0;
     this.arrTimerMs = 0;
+  }
+
+  /**
+   * Another player's rows, each with its gap in this column. They come up from
+   * below when a piece next sets and fills no row.
+   */
+  sendRows(rows: number, gap: number): void {
+    this.rowsToCome += rows;
+    this.gap = gap;
   }
 
   update(dtMs: number): void {
@@ -633,6 +645,11 @@ export class Game {
     if (lockedAboveField) {
       this.endGame();
       return;
+    }
+    if (this.rowsToCome > 0) {
+      this.board.pushUp(this.rowsToCome, this.gap);
+      this.events.push({ type: 'pushedUp', rows: this.rowsToCome });
+      this.rowsToCome = 0;
     }
     this.spawn(this.deal());
   }

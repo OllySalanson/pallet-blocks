@@ -31,7 +31,7 @@ import {
   resultStats,
   smokePuffs,
 } from './scene';
-import type { Screen } from '../app/screens';
+import { TWO_PLAYER_CHOICES, type Screen } from '../app/screens';
 
 describe('formatting', () => {
   it('groups score digits in threes', () => {
@@ -247,6 +247,13 @@ describe('help bar by touch', () => {
     { kind: 'paused', cursor: 0, readyElapsedMs: null },
     { kind: 'nameEntry', name: '' },
     { kind: 'results', cursor: 0, rank: -1 },
+    ...TWO_PLAYER_CHOICES.map((on): Screen => ({
+      kind: 'twoPlayer',
+      chosen: { you: 0, blue: 0, pace: 0 },
+      on,
+    })),
+    { kind: 'round', winner: 'you', wins: { you: 1, blue: 0 }, cursor: null, elapsedMs: 0 },
+    { kind: 'round', winner: 'you', wins: { you: 4, blue: 0 }, cursor: 0, elapsedMs: 0 },
   ];
   // Every word of the bar is a pad button or what it does, never a key the player does not have.
   const keyboardWords = /\b(ENTER|ESC|SPACE|ARROWS|SHIFT|CLICK|TYPE)\b|(^|\s)[A-Z](?=\s|$)/;
@@ -278,6 +285,7 @@ describe('help bar by touch', () => {
     expect(barButton({ kind: 'playing' })).toBe('PAUSE');
     expect(barButton({ kind: 'ready', elapsedMs: 0 })).toBe('PAUSE');
     expect(barButton({ kind: 'levels', type: 'A-TYPE', level: 0, height: null, on: 'level' })).toBe('BACK');
+    expect(barButton({ kind: 'twoPlayer', chosen: { you: 0, blue: 0, pace: 0 }, on: 'pace' })).toBe('BACK');
     expect(barButton({ kind: 'title', cursor: 0 })).toBeNull();
   });
 

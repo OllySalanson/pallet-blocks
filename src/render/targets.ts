@@ -1,9 +1,13 @@
+import type { TwoPlayerChoice } from '../app/screens';
+
 /** Something on a screen that a finger can tap. */
 export type Target =
   /** A line of the menu that is up, from its top or its left. */
   | { readonly kind: 'item'; readonly index: number }
   /** A number in one of the grids. */
   | { readonly kind: 'grid'; readonly on: 'level' | 'height'; readonly at: number }
+  /** Something to choose for a game for two. */
+  | { readonly kind: 'choice'; readonly on: TwoPlayerChoice; readonly at: number }
   /** The button in the title bar: pause while playing, back from the grids. */
   | { readonly kind: 'back' }
   /** Where a name is written, and what may be done with it. */

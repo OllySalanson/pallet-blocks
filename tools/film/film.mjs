@@ -10,6 +10,7 @@
  *   seed=7 pieces=40 high=15   the game (`plan`)
  *   music=B-TYPE level=1       what the title is set to
  *   game=B-TYPE junk=5         the game to play, from the level and the height its grids are then set to
+ *   game="2 PLAYER"            you=0 blue=3 pace=1 are what its three grids are set to, and rounds=2 how many to play
  *   width=768 height=624       the size of the page; dpr=2 for a phone's screen
  *   plan=http://...            the server to plan on, when filming an older copy
  *   touch=1                    play with a finger, and film the whole screen with the finger shown on it;
@@ -154,9 +155,21 @@ const WHOLE_SCREEN = `{
 
 const planner = await openPage(options.plan ?? url);
 await planner.go();
-const turns = await planner.run(
-  `import('/tools/film/player.ts').then((m) => m.plan(${seed}, ${number('pieces', 40)}, ${number('high', 15)}, ${JSON.stringify(options.game ?? 'MARATHON')}, ${number('junk', 0)}))`,
+const forTwo = options.game === '2 PLAYER';
+/** Where things are on the game's screen, for reading the well. */
+const layout = await planner.run(
+  `import('/src/render/layout.ts').then((m) => m.chooseLayout?.(${number('width', 768) * number('dpr', 1)}, ${number('height', 624) * number('dpr', 1)}).layout)`,
 );
+if (forTwo) {
+  await planner.run(
+    `import('/tools/film/player.ts').then((m) => { window.duel = new m.Duel(${seed}, ${number('you', 0)}, ${number('blue', 0)}); })`,
+  );
+}
+const turns = forTwo
+  ? []
+  : await planner.run(
+      `import('/tools/film/player.ts').then((m) => m.plan(${seed}, ${number('pieces', 40)}, ${number('high', 15)}, ${JSON.stringify(options.game ?? 'MARATHON')}, ${number('junk', 0)}))`,
+    );
 
 const page = await openPage(`${url}?seed=${seed}`);
 await page.send('Emulation.setDeviceMetricsOverride', {
@@ -178,6 +191,9 @@ await page.send('Page.addScriptToEvaluateOnNewDocument', {
     localStorage.setItem('pallet-blocks:a-type-level', ${JSON.stringify(options.level ?? '0')});
     localStorage.setItem('pallet-blocks:b-type-level', ${JSON.stringify(options.level ?? '0')});
     localStorage.setItem('pallet-blocks:b-type-height', ${JSON.stringify(options.junk ?? '0')});
+    localStorage.setItem('pallet-blocks:2-player-you', ${JSON.stringify(options.you ?? '0')});
+    localStorage.setItem('pallet-blocks:2-player-blue', ${JSON.stringify(options.blue ?? '0')});
+    localStorage.setItem('pallet-blocks:2-player-pace', ${JSON.stringify(options.pace ?? '0')});
     localStorage.setItem('pallet-blocks:start-level', ${JSON.stringify(options.level ?? '1')});`,
 });
 await page.go();
@@ -192,8 +208,6 @@ const canvasBox = options.touch
 const slide = options.touch
   ? await planner.run(`import('/src/app/swipes.ts').then((m) => m.slideFor(${canvasBox.scale * 8}))`)
   : 0;
-await planner.close();
-
 await page.run(`(async () => {
   await new AudioContext().resume();
   const stream = (${options.touch ? 'filmTheScreen()' : "document.querySelector('canvas')"}).captureStream(60);
@@ -262,7 +276,7 @@ const press = async (code) => {
   await sleep(25);
   await page.send('Input.dispatchKeyEvent', { type: 'keyUp', code, key, windowsVirtualKeyCode });
 };
-const grids = { 'A-TYPE': 1, 'B-TYPE': 2 }[options.game] ?? 0;
+const grids = { 'A-TYPE': 1, 'B-TYPE': 2, '2 PLAYER': 3 }[options.game] ?? 0;
 await sleep(number('title', 1200));
 if (options.touch) {
   // PLAY, then the number each grid is already on.
@@ -279,16 +293,61 @@ if (options.touch) {
   }
 }
 await sleep(1350);
-for (const turn of turns) {
+const play = async (keys) => {
   await sleep(number('think', 140));
   if (options.touch) {
-    await playByTouch(turn.keys);
-  } else {
-    for (const code of turn.keys) {
-      await press(code);
-      await sleep(number('gap', 60) - 25);
+    await playByTouch(keys);
+    return;
+  }
+  for (const code of keys) {
+    await press(code);
+    await sleep(number('gap', 60) - 25);
+  }
+};
+/** What is in the well: a # for a square with something in it. Null once a round's result is up over it. */
+const look = () =>
+  page.run(`(() => {
+    const { width: across, field, round } = ${JSON.stringify(layout)};
+    const canvas = document.querySelector('canvas');
+    const scale = canvas.width / across;
+    const at = (x, y) => [...canvas.getContext('2d').getImageData(Math.floor((x + 0.5) * scale), Math.floor((y + 0.5) * scale), 1, 1).data];
+    if (at(round.x + round.width / 2, round.y + 3).slice(0, 3).join() === '235,234,197') return null;
+    return Array.from({ length: 20 }, (_, y) => Array.from({ length: 10 }, (_, x) => {
+      const [r, g, b] = at(field.x + x * 8 + 3, field.y + y * 8 + 3);
+      return r + g + b > 200 ? '#' : '.';
+    }).join(''));
+  })()`);
+/** Waits for the well to be as the rules say it should. False once the round is over. */
+const follow = async () => {
+  let seen;
+  for (const from = Date.now(); Date.now() - from < 5000; await sleep(30)) {
+    seen = await look();
+    if (seen === null) return false;
+    const up = await planner.run(`duel.follow(${JSON.stringify(seen)})`);
+    if (up !== null) {
+      cameUp.push(up);
+      return true;
     }
   }
+  throw new Error(`the well is not as it should be:\n${seen.join('\n')}`);
+};
+const cameUp = [];
+for (let round = 1; forTwo && round <= number('rounds', 1); round += 1) {
+  if (round > 1) {
+    await planner.run('duel.nextRound()');
+    await sleep(number('beat', 700));
+    await (options.touch ? tapGame(layout.width / 2, layout.round.y + 100) : press('Enter'));
+    await sleep(1350);
+  }
+  do {
+    await play(await planner.run('duel.keys()'));
+  } while (await follow());
+  // Keys are not listened to at once.
+  await sleep(1500);
+}
+await planner.close();
+for (const turn of turns) {
+  await play(turn.keys);
   // Moves made while rows go would be lost.
   await sleep(turn.stopMs && turn.stopMs + 20);
 }
@@ -318,4 +377,8 @@ const film = await page.run(`(async () => {
 })()`);
 writeFileSync(out, Buffer.from(film, 'base64'));
 await page.close();
-console.log(`${out}: stack ${turns.map((turn) => turn.height).join(' ')}`);
+console.log(
+  forTwo
+    ? `${out}: rows come up, piece by piece ${cameUp.join(' ')}`
+    : `${out}: stack ${turns.map((turn) => turn.height).join(' ')}`,
+);

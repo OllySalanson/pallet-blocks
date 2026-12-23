@@ -10,6 +10,8 @@ import {
   initialOnGrid,
   initialStartLevel,
   moveOnGrid,
+  moveTwoPlayer,
+  TWO_PLAYER_CHOICES,
   nextGameType,
   nextMusicType,
   pauseOver,
@@ -145,14 +147,16 @@ describe('choosing the game', () => {
     expect(stepGameType('MARATHON', -1)).toBe('MARATHON');
     expect(stepGameType('MARATHON', 1)).toBe('A-TYPE');
     expect(stepGameType('A-TYPE', 1)).toBe('B-TYPE');
-    expect(stepGameType('B-TYPE', 1)).toBe('B-TYPE');
-    expect(nextGameType('B-TYPE')).toBe('MARATHON');
+    expect(stepGameType('B-TYPE', 1)).toBe('2 PLAYER');
+    expect(stepGameType('2 PLAYER', 1)).toBe('2 PLAYER');
+    expect(nextGameType('2 PLAYER')).toBe('MARATHON');
   });
 
   it('puts PLAY first, and leaves the levels of A-TYPE and B-TYPE for their own screen', () => {
     expect(titleItemsFor('MARATHON', true)).toEqual(['play', 'game', 'level', 'music', 'sound', 'exit']);
     expect(titleItemsFor('A-TYPE', false)).toEqual(['play', 'game', 'music', 'sound']);
     expect(titleItemsFor('B-TYPE', false)).toEqual(['play', 'game', 'music', 'sound']);
+    expect(titleItemsFor('2 PLAYER', false)).toEqual(['play', 'game', 'music', 'sound']);
   });
 
   it('keeps GAME in one place whichever game is chosen, so the cursor stays on it', () => {
@@ -199,5 +203,29 @@ describe('the grids of levels and heights', () => {
     for (const saved of ['', '10', '-1', '2.5', 'x']) {
       expect(initialOnGrid(saved)).toBe(0);
     }
+  });
+});
+
+describe('what is chosen for a game for two', () => {
+  const chosen = { you: 1, blue: 4, pace: 2 };
+
+  it('is a height for each and then how fast BLUE is', () => {
+    expect(TWO_PLAYER_CHOICES).toEqual(['you', 'blue', 'pace']);
+  });
+
+  it('moves only what the keys are on', () => {
+    expect(moveTwoPlayer(chosen, 'you', 'down', 5)).toEqual({ you: 4, blue: 4, pace: 2 });
+    expect(moveTwoPlayer(chosen, 'blue', 'right', 5)).toEqual({ you: 1, blue: 5, pace: 2 });
+    expect(moveTwoPlayer(chosen, 'pace', 'left', 5)).toEqual({ you: 1, blue: 4, pace: 1 });
+  });
+
+  it('has the five speeds in one row, or in two of three on a phone', () => {
+    const move = (pace: number, key: 'up' | 'down' | 'right', columns: number) =>
+      moveTwoPlayer({ ...chosen, pace }, 'pace', key, columns).pace;
+    expect([move(2, 'down', 5), move(4, 'right', 5)]).toEqual([2, 4]);
+    // There is nothing under the third.
+    expect([move(0, 'down', 3), move(1, 'down', 3), move(2, 'down', 3), move(4, 'up', 3)]).toEqual([
+      3, 4, 2, 1,
+    ]);
   });
 });

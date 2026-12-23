@@ -43,7 +43,7 @@ stack reaches the top.
   is busy and drawing few frames. You can start on any level from 1 to 15, and
   the game remembers the one you picked for next time.
 
-### The three games
+### The four games
 
 GAME on the title chooses between them, and the choice is kept in this browser.
 A piece handles the same in all of them.
@@ -62,6 +62,17 @@ A piece handles the same in all of them.
   while the 1989 game's winning tune plays (Trepak, unless MUSIC is OFF). Each
   level and height keeps its own three best scores. Its speeds, points and stop
   are A-TYPE's.
+- **2 PLAYER** is a match against BLUE, whom the game plays itself, as two
+  handhelds and a cable did in 1989. Both are dealt the same pieces. A round goes
+  to the first to clear 30 rows, or to whoever is left when the other reaches the
+  top, and the match to the first to win four; a draw is not counted. Two, three
+  and four rows at once push one, two and four up from the bottom of the other
+  well, their gap always in the same column. They come up when a piece sets and
+  fills no row. Each player's HIGH is how much junk they start over, to make it
+  fair. The marks beside the well are how high BLUE is. He sets a piece every
+  1.7, 0.7, 0.25 or 0.1 seconds, or, on INSANE, in every picture. The level stays
+  at 0, there are no points, and the tune hurries once there are only
+  six rows left to the top.
 
 |                        | MARATHON                              | A-TYPE                                                                         |
 | ---------------------- | ------------------------------------- | ------------------------------------------------------------------------------ |
@@ -195,20 +206,20 @@ takes the element's own shape and fills it, with the numbers along the top and
 a well more than half as wide as the phone. It does this whenever that draws the
 game bigger than the 256x208 screen would be.
 
-| Option            | Type                                                | What it does                                                                                                                                                                                                                                                             |
-| ----------------- | --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `playerName`      | `string`                                            | Who is playing. Shown in the title bar; scores are recorded under this name and nobody is asked to type one. Cleaned to capitals, digits and `.!?'-`, at most 10 characters.                                                                                             |
-| `onGameOver`      | `(result: GameOverResult) => void \| Promise<void>` | Called once at the end of every MARATHON, after any name entry. The points of A-TYPE and B-TYPE are not the same points, so their scores stay in this browser and the host is not told of them. A game left by QUIT or RESTART has ended too, unless nothing was scored. |
-| `loadLeaderboard` | `() => Promise<{ name: string; score: number }[]>`  | Optional. A shared leaderboard to show on MARATHON's title and results in place of this browser's own high scores. Called on mount, after each `onGameOver` settles (so a score you have just posted shows up, highlighted), and on returning to the title.              |
-| `onExit`          | `() => void`                                        | Optional. Adds EXIT to the title menu (Esc on the title screen does the same) so the player can leave the console.                                                                                                                                                       |
-| `startLevel`      | `number`                                            | The level the menu starts MARATHON on, 1 to 15. Default: the level this browser last picked, else 1.                                                                                                                                                                     |
-| `muted`           | `boolean`                                           | Whether the sound is off, music and all, for a host with a sound setting of its own. Given at all, the host's setting is the one that counts, and this browser's own is neither read nor kept. The player can still change it with M, or SOUND on the title.             |
-| `onMutedChange`   | `(muted: boolean) => void`                          | Called when the player turns the sound off or on in the game, so the host's own setting can follow.                                                                                                                                                                      |
-| `musicVolume`     | `number`                                            | How loud the tunes are, for a host with a music setting of its own: 0 is no music, 1 the level they are written at, and up to 3 louder. Sound effects are not changed by it. Default 1.                                                                                  |
-| `storageKey`      | `string`                                            | localStorage key for this browser's high-score table. Default `pallet-blocks:high-scores:v1`.                                                                                                                                                                            |
-| `autoFocus`       | `boolean`                                           | Take keyboard focus on mount. Default `true`.                                                                                                                                                                                                                            |
-| `seed`            | `number`                                            | Deal every game from this seed, so the same pieces come in the same order. For practice, races and tests.                                                                                                                                                                |
-| `touch`           | `boolean`                                           | Played by the host's touch pad, which presses the arrows from a d-pad, Space from OK, Esc from BACK and C from HOLD. See [Played by touch](#played-by-touch). Default `false`.                                                                                           |
+| Option            | Type                                                | What it does                                                                                                                                                                                                                                                                                         |
+| ----------------- | --------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `playerName`      | `string`                                            | Who is playing. Shown in the title bar; scores are recorded under this name and nobody is asked to type one. Cleaned to capitals, digits and `.!?'-`, at most 10 characters.                                                                                                                         |
+| `onGameOver`      | `(result: GameOverResult) => void \| Promise<void>` | Called once at the end of every MARATHON, after any name entry. The points of A-TYPE and B-TYPE are not the same points, so their scores stay in this browser and the host is not told of them, nor of a match in 2 PLAYER. A game left by QUIT or RESTART has ended too, unless nothing was scored. |
+| `loadLeaderboard` | `() => Promise<{ name: string; score: number }[]>`  | Optional. A shared leaderboard to show on MARATHON's title and results in place of this browser's own high scores. Called on mount, after each `onGameOver` settles (so a score you have just posted shows up, highlighted), and on returning to the title.                                          |
+| `onExit`          | `() => void`                                        | Optional. Adds EXIT to the title menu (Esc on the title screen does the same) so the player can leave the console.                                                                                                                                                                                   |
+| `startLevel`      | `number`                                            | The level the menu starts MARATHON on, 1 to 15. Default: the level this browser last picked, else 1.                                                                                                                                                                                                 |
+| `muted`           | `boolean`                                           | Whether the sound is off, music and all, for a host with a sound setting of its own. Given at all, the host's setting is the one that counts, and this browser's own is neither read nor kept. The player can still change it with M, or SOUND on the title.                                         |
+| `onMutedChange`   | `(muted: boolean) => void`                          | Called when the player turns the sound off or on in the game, so the host's own setting can follow.                                                                                                                                                                                                  |
+| `musicVolume`     | `number`                                            | How loud the tunes are, for a host with a music setting of its own: 0 is no music, 1 the level they are written at, and up to 3 louder. Sound effects are not changed by it. Default 1.                                                                                                              |
+| `storageKey`      | `string`                                            | localStorage key for this browser's high-score table. Default `pallet-blocks:high-scores:v1`.                                                                                                                                                                                                        |
+| `autoFocus`       | `boolean`                                           | Take keyboard focus on mount. Default `true`.                                                                                                                                                                                                                                                        |
+| `seed`            | `number`                                            | Deal every game from this seed, so the same pieces come in the same order. For practice, races and tests.                                                                                                                                                                                            |
+| `touch`           | `boolean`                                           | Played by the host's touch pad, which presses the arrows from a d-pad, Space from OK, Esc from BACK and C from HOLD. See [Played by touch](#played-by-touch). Default `false`.                                                                                                                       |
 
 `GameOverResult` is:
 

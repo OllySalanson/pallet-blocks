@@ -100,12 +100,31 @@ describe('the layout', () => {
       expect(tall.levels.width).toBeLessThanOrEqual(width - 4);
       expectToFit(tall, [tall.results]);
       expectToFit(tall, [tall.tally]);
+      const { you, blue, pace } = tall.twoPlayer;
+      expectToFit(tall, [you, blue, pace]);
+      expectToFit(tall, [tall.round]);
+      // BLUE's marks, twenty high, are under HOLD and clear of the well.
+      const { marks } = tall;
+      const column = {
+        x: marks.x,
+        y: marks.foot - 20 * marks.step,
+        width: marks.width,
+        height: 20 * marks.step,
+      };
+      expectToFit(tall, [tall.hold, column, tall.well]);
       // The row that peeks out above the well is clear of the numbers over it.
       expect(tall.field.y - 8).toBeGreaterThanOrEqual(tall.numbersY + 20);
     },
   );
 
   it('keeps the handheld as it was', () => {
+    expectToFit(WIDE, [WIDE.twoPlayer.you, WIDE.twoPlayer.blue, WIDE.twoPlayer.pace]);
+    expectToFit(WIDE, [WIDE.round]);
+    // BLUE's marks go up beside the well, a row of it to each.
+    const { marks, hold, well, field } = WIDE;
+    expect(marks.x).toBeGreaterThanOrEqual(hold.x + hold.width + 2);
+    expect(marks.x + marks.width).toBeLessThan(well.x);
+    expect([marks.step, marks.foot]).toEqual([8, field.y + field.height]);
     expectToFit(WIDE, [WIDE.well, WIDE.hold, WIDE.next, ...Object.values(WIDE.panels!)]);
     expect(WIDE.field).toEqual({ x: 88, y: 24, width: 80, height: 160 });
   });

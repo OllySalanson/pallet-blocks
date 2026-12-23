@@ -87,6 +87,13 @@ export class Board {
     this.rows.splice(0, this.rows.length, ...fresh, ...kept);
   }
 
+  /** Pushes everything up by some rows, each full but for a gap in one column. What goes past the top is lost. */
+  pushUp(count: number, gap: number): void {
+    const rows = Array.from({ length: count }, () => emptyRow().map((_, x) => (x === gap ? null : 'G')));
+    this.rows.splice(0, count);
+    this.rows.push(...rows);
+  }
+
   /** How many rows the stack is high, from the floor to its topmost block. */
   stackHeight(): number {
     const top = this.rows.findIndex((row) => row.some((cell) => cell !== null));

@@ -2,6 +2,7 @@ import { BOARD_WIDTH, BUFFER_ROWS, VISIBLE_ROWS, type CellValue } from '../core/
 import { pieceCells, type Game } from '../core/game';
 import { shapeOf, type PieceKind } from '../core/pieces';
 import { handheldPictures } from '../core/rules';
+import { PACES, ROUNDS_TO_WIN } from '../core/versus';
 import type { Banner } from '../app/callouts';
 import { ENGINE_MS, LIFT_OFF_MS, SMOKE_MS, climbAt, type RocketSize } from '../app/rocket';
 import { tallyAt } from '../app/tally';
@@ -44,6 +45,7 @@ import {
   type BlockTones,
 } from './palette';
 import { BAR_HEIGHT, CELL, sideNameAt, titleBoxes, WIDE, type Layout, type Rect } from './layout';
+import { PEOPLE_COLOURS, PERSON_HEIGHT, PERSON_WIDTH, personPicture } from './people';
 import { ROCKETS, ROCKET_COLOURS } from './rockets';
 import { targetAt, type PlacedTarget, type Target } from './targets';
 import type { PixelFont, TextStyle } from './pixelFont';
@@ -105,6 +107,11 @@ export function gridCell(box: Rect, columns: number, at: number, cellWidth: numb
     height: GRID_CELL_HEIGHT,
   };
 }
+
+/** How far apart the squares that count the rounds won are. */
+const WIN_STEP = 9;
+/** A winner is this long in the air, and as long on the ground. */
+const JUMP_MS = 260;
 
 /** A rocket goes up under this many stars. */
 const STARS = 46;
@@ -234,10 +241,17 @@ export interface MenuItem {
   readonly value?: string;
 }
 
+export interface RoundWins {
+  readonly you: number;
+  readonly blue: number;
+}
+
 /** Everything the renderer needs to draw one frame. */
 export interface SceneState {
   readonly screen: Screen;
   readonly game: Game | null;
+  /** The other player, in a game for two: how high he is, and the rounds each has won. */
+  readonly against: { readonly height: number; readonly wins: RoundWins } | null;
   readonly nowMs: number;
   /** The clock callouts, banners, flashes and trails are timed by; it stands still while paused. */
   readonly effectsMs: number;
@@ -252,6 +266,8 @@ export interface SceneState {
   readonly titleItems: readonly MenuItem[];
   readonly best: number;
   readonly table: readonly ScoreEntry[];
+  /** The game chosen is the one for two, which keeps no scores: the title has the two of them instead. */
+  readonly forTwo: boolean;
   readonly tableTitle: string;
   /** Row of `table` to pick out, or -1. */
   readonly highlight: number;
@@ -298,6 +314,8 @@ export class SceneRenderer {
       this.titleScreen(state);
     } else if (state.screen.kind === 'levels') {
       this.levelsScreen(state, state.screen);
+    } else if (state.screen.kind === 'twoPlayer') {
+      this.twoPlayerScreen(state, state.screen);
     } else if (state.screen.kind === 'rocket') {
       this.rocketShow(state.screen.size, state.screen.elapsedMs);
     } else {
@@ -310,6 +328,8 @@ export class SceneRenderer {
         this.tally(state, state.screen.elapsedMs);
       } else if (state.screen.kind === 'results') {
         this.results(state, state.screen.cursor);
+      } else if (state.screen.kind === 'round') {
+        this.roundOver(state.screen);
       }
     }
 
@@ -398,6 +418,12 @@ export class SceneRenderer {
       this.stats(game, state, panels.stats);
       this.callout(state, game, panels.callout);
       this.window(panels.best);
+      if (state.against) {
+        this.rounds(state.against.wins, panels.best);
+        this.marks(state.against.height);
+        this.well(state, game);
+        return;
+      }
       this.heading(state.tableTitle === 'LEADERBOARD' ? 'TOP SCORE' : 'BEST', panels.best);
       this.text(best, panels.best.x + panels.best.width - 6, panels.best.y + 21, {
         color: INK,
@@ -405,6 +431,9 @@ export class SceneRenderer {
       });
     } else {
       this.numbers(game, state, best);
+      if (state.against) {
+        this.marks(state.against.height);
+      }
     }
 
     this.well(state, game);
@@ -445,6 +474,12 @@ export class SceneRenderer {
     const levelLit = this.levelLit(state);
     this.text('LEVEL', right, y, { color: levelLit ? GOLD : soft, align: 'right' });
     this.text(String(game.level), right, below, { color: levelLit ? GOLD : bright, align: 'right' });
+    if (state.against) {
+      const { you, blue } = state.against.wins;
+      this.text('YOU - BLUE', centre, y, { color: soft, align: 'center' });
+      this.text(`${you} - ${blue}`, centre, below, { color: bright, align: 'center' });
+      return;
+    }
     if (game.rules.goalLines !== null) {
       this.text('HEIGHT', centre, y, { color: soft, align: 'center' });
       this.text(String(game.height), centre, below, { color: bright, align: 'center' });
@@ -460,6 +495,23 @@ export class SceneRenderer {
         color: state.white ? INK : GOLD,
         align: 'center',
       });
+    }
+  }
+
+  /** The rounds each has won, where the best score is in a game for one. */
+  private rounds(wins: RoundWins, box: Rect): void {
+    this.heading('ROUNDS', box);
+    const y = box.y + 21;
+    this.text(`YOU ${wins.you}`, box.x + 6, y, { color: INK });
+    this.text(`BLUE ${wins.blue}`, box.x + box.width - 6, y, { color: INK, align: 'right' });
+  }
+
+  /** Beside the well, a mark for each row the other player's stack is high. */
+  private marks(height: number): void {
+    const { x, foot, width, step } = this.layout.marks;
+    for (let row = 1; row <= VISIBLE_ROWS; row += 1) {
+      this.ctx.fillStyle = row <= height ? GOLD : BACKDROP_BAND;
+      this.ctx.fillRect(x, foot - row * step + 1, width, step - 2);
     }
   }
 
@@ -628,7 +680,8 @@ export class SceneRenderer {
         });
       }
     }
-    if (screen.kind === 'toppingOut' && screen.elapsedMs > VISIBLE_ROWS * CURTAIN_ROW_MS) {
+    // A round lost is not the end of a game for two.
+    if (screen.kind === 'toppingOut' && !state.against && screen.elapsedMs > VISIBLE_ROWS * CURTAIN_ROW_MS) {
       this.text('GAME', this.layout.field.x + FIELD_WIDTH / 2, fieldY + 52, {
         ...TITLE_TEXT,
         align: 'center',
@@ -924,15 +977,7 @@ export class SceneRenderer {
         }
       });
     }
-    picture.forEach((row, y) => {
-      [...row].forEach((letter, x) => {
-        const colour = ROCKET_COLOURS[letter];
-        if (colour) {
-          ctx.fillStyle = colour;
-          ctx.fillRect(left + x, top + y, 1, 1);
-        }
-      });
-    });
+    this.picture(picture, ROCKET_COLOURS, left, top);
 
     // The ground is in front of the flame, and the smoke in front of it all.
     ctx.fillStyle = BLOCK_TONES.G.base;
@@ -1053,9 +1098,14 @@ export class SceneRenderer {
     });
 
     this.divider(box, box.y + box.height - 21);
+    this.resultItems(box, cursor);
+  }
+
+  /** PLAY AGAIN and TITLE, along the foot of a window. */
+  private resultItems(box: Rect, cursor: number): void {
     const itemY = box.y + box.height - 15;
     RESULT_ITEMS.forEach((item, i) => {
-      const inset = this.layout.panels ? [24, 70] : [15, 38];
+      const inset = box.width >= 200 ? [24, 70] : [15, 38];
       const x = i === 0 ? box.x + inset[0]! : box.x + box.width - inset[1]!;
       this.text(item, x, itemY, { color: INK });
       const width = this.font.measure(item);
@@ -1087,6 +1137,10 @@ export class SceneRenderer {
 
     this.window(tableBox);
     this.heading(state.tableTitle, tableBox);
+    if (state.forTwo) {
+      this.pair(tableBox);
+      return;
+    }
     const rows = tableRows(state.table, -1, Math.min(TITLE_ROWS, Math.floor((tableBox.height - 19) / 12)));
     if (rows.length === 0) {
       this.text(
@@ -1118,8 +1172,10 @@ export class SceneRenderer {
     const blinkOn = Math.floor(state.nowMs / 300) % 2 === 0;
     const { levels, heights } = gridBoxes(this.layout, screen.height !== null);
     const { cell } = heights ? this.layout.both : this.layout.levels;
+    this.window(levels);
+    this.heading('LEVEL', levels);
     this.grid(
-      'level',
+      (at) => ({ kind: 'grid', on: 'level', at }),
       levels,
       GRID_COLUMNS,
       GRID_LEVELS,
@@ -1129,7 +1185,17 @@ export class SceneRenderer {
     );
     if (heights && screen.height !== null) {
       const lit = screen.on !== 'height' || blinkOn;
-      this.grid('height', heights, HEIGHT_COLUMNS, GRID_HEIGHTS, screen.height, lit, cell);
+      this.window(heights);
+      this.heading('HEIGHT', heights);
+      this.grid(
+        (at) => ({ kind: 'grid', on: 'height', at }),
+        heights,
+        HEIGHT_COLUMNS,
+        GRID_HEIGHTS,
+        screen.height,
+        lit,
+        cell,
+      );
     }
 
     const { top } = this.layout;
@@ -1149,27 +1215,127 @@ export class SceneRenderer {
     });
   }
 
-  /** A window of numbers from 0 to choose from. The one chosen blinks while the keys are on this grid. */
+  /** A height for each of the two, and how fast BLUE is. */
+  private twoPlayerScreen(state: SceneState, screen: Extract<Screen, { kind: 'twoPlayer' }>): void {
+    this.fallingDecor(state.nowMs);
+    const { twoPlayer } = this.layout;
+    this.text('2 PLAYER', this.layout.width / 2, twoPlayer.titleY, {
+      ...TITLE_TEXT,
+      align: 'center',
+      scale: 2,
+    });
+
+    const blinkOn = Math.floor(state.nowMs / 300) % 2 === 0;
+    const { on, chosen } = screen;
+    for (const who of ['you', 'blue'] as const) {
+      const box = twoPlayer[who];
+      this.window(box);
+      this.heading(who.toUpperCase(), box);
+      this.text('HIGH', box.x + box.width - 6, box.y + 5, { color: INK_SOFT, align: 'right' });
+      const lit = on !== who || blinkOn;
+      const target = (at: number): Target => ({ kind: 'choice', on: who, at });
+      this.grid(target, box, HEIGHT_COLUMNS, GRID_HEIGHTS, chosen[who], lit, twoPlayer.cell);
+    }
+
+    const { pace } = twoPlayer;
+    this.window(pace);
+    this.heading('SPEED', pace);
+    this.grid(
+      (at) => ({ kind: 'choice', on: 'pace', at }),
+      pace,
+      pace.columns,
+      PACES.length,
+      chosen.pace,
+      on !== 'pace' || blinkOn,
+      pace.cell,
+      (at) => PACES[at]!.name,
+    );
+  }
+
+  /** A round for two is over: the winner jumps for joy and the loser hangs his head, over the rounds each has. */
+  private roundOver({ winner, wins, cursor, elapsedMs }: Extract<Screen, { kind: 'round' }>): void {
+    const box = this.layout.round;
+    this.shade();
+    this.window(box);
+    const centre = box.x + box.width / 2;
+    const word = winner === 'draw' ? 'DRAW' : winner === 'you' ? 'YOU WIN' : 'BLUE WINS';
+    this.text(word, centre, box.y + 7, { ...TITLE_TEXT, align: 'center', scale: 2 });
+
+    const feet = box.y + 66;
+    for (const who of ['you', 'blue'] as const) {
+      const x = centre + (who === 'you' ? -1 : 1) * Math.floor(box.width / 4);
+      const up = who === winner && Math.floor(elapsedMs / JUMP_MS) % 2 === 0;
+      const pose = who === winner ? (up ? 'cheer' : 'stand') : winner === 'draw' ? 'stand' : 'mope';
+      const picture = personPicture(who, pose);
+      this.picture(picture, PEOPLE_COLOURS, x - PERSON_WIDTH / 2, feet - PERSON_HEIGHT - (up ? 4 : 0));
+
+      this.text(who.toUpperCase(), x, feet + 5, { color: INK, align: 'center' });
+      const across = ROUNDS_TO_WIN * WIN_STEP - 2;
+      for (let win = 0; win < ROUNDS_TO_WIN; win += 1) {
+        const left = x - across / 2 + win * WIN_STEP;
+        this.ctx.fillStyle = FRAME;
+        this.ctx.fillRect(left, feet + 17, WIN_STEP - 2, WIN_STEP - 2);
+        this.ctx.fillStyle = win < wins[who] ? GOLD : CREAM_DIM;
+        this.ctx.fillRect(left + 1, feet + 18, WIN_STEP - 4, WIN_STEP - 4);
+      }
+    }
+
+    this.divider(box, box.y + box.height - 21);
+    if (cursor === null) {
+      this.text('NEXT ROUND', centre, box.y + box.height - 15, { color: INK, align: 'center' });
+    } else {
+      this.resultItems(box, cursor);
+    }
+  }
+
+  /** The two of them, where a game for one has its scores. */
+  private pair(box: Rect): void {
+    const feet = box.y + Math.min(Math.floor(box.height / 2) + 16, box.height - 14);
+    for (const who of ['you', 'blue'] as const) {
+      const x = box.x + box.width / 2 + (who === 'you' ? -1 : 1) * Math.floor(box.width / 4);
+      this.picture(personPicture(who, 'stand'), PEOPLE_COLOURS, x - PERSON_WIDTH / 2, feet - PERSON_HEIGHT);
+      this.text(who.toUpperCase(), x, feet + 4, { color: INK, align: 'center' });
+    }
+  }
+
+  /** A picture made of letters, a pixel to each. */
+  private picture(
+    rows: readonly string[],
+    colours: Readonly<Record<string, string>>,
+    left: number,
+    top: number,
+  ) {
+    rows.forEach((row, y) => {
+      [...row].forEach((letter, x) => {
+        const colour = colours[letter];
+        if (colour) {
+          this.ctx.fillStyle = colour;
+          this.ctx.fillRect(left + x, top + y, 1, 1);
+        }
+      });
+    });
+  }
+
+  /** What there is to choose from in a window, numbers from 0 unless `label` says what. The one chosen blinks while the keys are on this grid. */
   private grid(
-    on: 'level' | 'height',
+    target: (at: number) => Target,
     box: Rect,
     columns: number,
     count: number,
     chosen: number,
     lit: boolean,
     cellWidth: number,
+    label: (at: number) => string = String,
   ): void {
-    this.window(box);
-    this.heading(on.toUpperCase(), box);
     const ctx = this.ctx;
     for (let at = 0; at < count; at += 1) {
       const cell = gridCell(box, columns, at, cellWidth);
-      this.targets.push({ target: { kind: 'grid', on, at }, ...cell });
+      this.targets.push({ target: target(at), ...cell });
       ctx.fillStyle = FRAME;
       ctx.fillRect(cell.x, cell.y, cell.width, cell.height);
       ctx.fillStyle = at === chosen ? (lit ? GOLD : GOLD_WASH) : CREAM;
       ctx.fillRect(cell.x + 1, cell.y + 1, cell.width - 2, cell.height - 2);
-      this.text(String(at), cell.x + cell.width / 2, cell.y + (cell.height - this.font.capHeight) / 2, {
+      this.text(label(at), cell.x + cell.width / 2, cell.y + (cell.height - this.font.capHeight) / 2, {
         color: INK,
         align: 'center',
       });
@@ -1453,6 +1619,11 @@ export function helpFor(
       const back = screen.on === 'height' ? 'LEVEL' : 'TITLE';
       return touch ? `D-PAD CHOOSE   OK ${ok}   BACK ${back}` : `ARROWS CHOOSE   ENTER ${ok}   ESC ${back}`;
     }
+    case 'twoPlayer': {
+      const ok = screen.on === 'pace' ? 'START' : 'NEXT';
+      const back = screen.on === 'you' ? 'TITLE' : 'BACK';
+      return touch ? `D-PAD CHOOSE   OK ${ok}   BACK ${back}` : `ARROWS CHOOSE   ENTER ${ok}   ESC ${back}`;
+    }
     case 'ready':
     case 'playing':
       return touch ? 'UP TURN   OK DROP   BACK PAUSE' : 'Z X TURN  C HOLD  SPACE DROP  P PAUSE';
@@ -1463,6 +1634,11 @@ export function helpFor(
     case 'rocket':
     case 'tally':
       return touch ? 'OK NEXT' : 'ENTER NEXT';
+    case 'round':
+      if (screen.cursor === null) {
+        return touch ? 'OK NEXT   BACK TITLE' : 'ENTER NEXT   ESC TITLE';
+      }
+      return touch ? 'D-PAD CHOOSE   OK SELECT   BACK TITLE' : 'ARROWS CHOOSE   ENTER SELECT   ESC TITLE';
     case 'nameEntry':
       // Esc throws the score away, so the bar must say so.
       return touch ? 'D-PAD SPELL   OK SAVE   BACK SKIP' : 'TYPE YOUR NAME   ENTER SAVE   ESC SKIP';
@@ -1478,6 +1654,10 @@ function fingersHelpFor(screen: Screen, nowMs: number): string {
       return FINGERS_TITLE_HINTS[Math.floor(nowMs / TITLE_HINT_MS) % FINGERS_TITLE_HINTS.length]!;
     case 'levels':
       return 'TAP TWICE TO START';
+    case 'twoPlayer':
+      return screen.on === 'pace' ? 'TAP TWICE TO START' : 'TAP TWICE FOR NEXT';
+    case 'round':
+      return screen.cursor === null ? 'TAP FOR NEXT' : 'TAP TO CHOOSE';
     case 'ready':
     case 'playing':
       return 'TAP TURN   FLICK DROP';
@@ -1521,6 +1701,7 @@ export function barButton(screen: Screen): string | null {
     case 'playing':
       return 'PAUSE';
     case 'levels':
+    case 'twoPlayer':
       return 'BACK';
     default:
       return null;
